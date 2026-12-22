@@ -114,8 +114,8 @@ req_files=(
   "src/sru_nav_go2/visualization.py"
   "src/sru_nav_go2/navigation_policy_node.py"
   "models/vae_encoder.onnx"
-  "models/steady980.onnx"
-  "models/go2_policy.onnx"
+  "models/nav_policy_recovery.onnx"
+  "models/nav_policy_r65.onnx"
   "models/nav_policy.onnx"
 )
 
@@ -196,7 +196,7 @@ section "5. ONNX models — load test"
 # -----------------------------------------------------------------------------
 
 if command -v python >/dev/null && python -c "import onnxruntime" 2>/dev/null; then
-  for f in "models/vae_encoder.onnx" "models/steady980.onnx" "models/go2_policy.onnx" "models/nav_policy.onnx"; do
+  for f in "models/vae_encoder.onnx" "models/nav_policy_recovery.onnx" "models/nav_policy_r65.onnx" "models/nav_policy.onnx"; do
     full="${PKG_DIR}/${f}"
     if [ -f "$full" ]; then
       if python - <<EOF 2>/dev/null

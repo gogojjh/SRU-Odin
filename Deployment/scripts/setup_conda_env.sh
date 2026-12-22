@@ -193,7 +193,7 @@ candidates = [c for c in candidates if c]
 import onnxruntime as ort
 for d in candidates:
     vae = os.path.join(d, "vae_encoder.onnx")
-    pol = os.path.join(d, "steady980.onnx")
+    pol = os.path.join(d, "nav_policy_recovery.onnx")
     if os.path.exists(vae) and os.path.exists(pol):
         print(f"  Found models in {d}")
         try:

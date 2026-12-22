@@ -1,6 +1,6 @@
 # Go2 actor fine-tuning
 
-The deployed file is `Deployment/models/steady980.onnx` with SHA-256
+The training tag `steady980` is deployed as `Deployment/models/nav_policy_recovery.onnx` with SHA-256
 `607dc4c42b47864e287b60d04abb4fbcb0b1127f1be80f7648dec3f700ff2b6b`.
 It uses the existing VAE and recurrent core. All three affine layers of the
 512 → 256 → 128 → 3 actor are trained. A shared 64 → 32 → 16 network processes

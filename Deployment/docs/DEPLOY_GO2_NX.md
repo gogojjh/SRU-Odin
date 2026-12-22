@@ -18,7 +18,7 @@ catkin_make
 source devel/setup.bash
 ```
 
-> 此分支在 `Deployment/models/` 中包含共享的 `vae_encoder.onnx`、默认微调模型 `steady980.onnx`、R65 纠偏模型 `go2_policy.onnx`（设置 `SRU_GO2_POLICY=r65` 可切回） 和原始模型 `nav_policy.onnx`。
+> 此分支在 `Deployment/models/` 中包含共享的 `vae_encoder.onnx`、默认微调模型 `nav_policy_recovery.onnx`、R65 纠偏模型 `nav_policy_r65.onnx`（设置 `SRU_GO2_POLICY=r65` 可切回） 和原始模型 `nav_policy.onnx`。
 > 在导航节点的 roslaunch 命令后加 `original_policy:=true` 可恢复原权重和原增益。
 
 ---

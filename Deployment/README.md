@@ -38,8 +38,8 @@ sru_nav_go2_ros1/
 ├── launch/sru_nav_go2.launch       # static TF + main node
 ├── models/
 │   ├── vae_encoder.onnx
-│   ├── steady980.onnx               # default fine-tuned Go2 actor
-│   ├── go2_policy.onnx              # previous R65 policy
+│   ├── nav_policy_recovery.onnx     # default fine-tuned Go2 actor
+│   ├── nav_policy_r65.onnx          # previous R65 policy
 │   └── nav_policy.onnx              # original weights
 ├── scripts/sru_nav_node            # executable rospy entry point
 └── src/sru_nav_go2/                # importable Python package
@@ -73,12 +73,13 @@ For Jetson with CUDA, install the JetPack-matched `onnxruntime-gpu` wheel from
 
 ## Run
 
-Go2 defaults to the steady980 actor in simulation and on hardware. It improved
+Go2 defaults to the recovery actor in simulation and on hardware. It improved
 low-obstacle avoidance and post-contact recovery in simulation. Contact on
 obstructed landings increased. Hardware walking has not been validated.
 Set `SRU_GO2_POLICY=r65` before launch to select the previous Go2 policy.
 Append `original_policy:=true` to the navigation launch command to restore
 the original weights and gains. Leave `policy_model_path` empty for this mode.
+The old filenames `steady980.onnx` and `go2_policy.onnx` remain aliases.
 A custom path uses the Go2 gains. Missing models stop startup.
 
 ```bash

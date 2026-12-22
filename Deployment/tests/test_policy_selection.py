@@ -29,8 +29,9 @@ class PolicySelectionTests(unittest.TestCase):
 
     def test_default_and_rollbacks(self):
         for settings, filename in [
-            ({}, "steady980.onnx"),
-            ({"go2_policy": "r65"}, "go2_policy.onnx"),
+            ({}, "nav_policy_recovery.onnx"),
+            ({"go2_policy": "steady980"}, "nav_policy_recovery.onnx"),
+            ({"go2_policy": "r65"}, "nav_policy_r65.onnx"),
             ({"original_policy": True, "go2_policy": "r65"}, "nav_policy.onnx"),
         ]:
             with self.subTest(settings=settings):
