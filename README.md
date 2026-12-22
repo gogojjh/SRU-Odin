@@ -24,7 +24,7 @@
 
 ### Go2 deployment
 
-This branch defaults to `go2_policy.onnx`. A learned correction reduces the tendency to turn left while approaching a straight-ahead or nearby goal. Forward commands get a 1.10× gain up to the configured limit, and yaw rate gets a 0.85× gain.
+This branch defaults to `go2_policy.onnx`. The original policy is frozen. A conditional action head uses observations, recurrent state, intermediate features and the original action to reduce the tendency to turn left while approaching a straight-ahead or nearby goal. Forward commands get a 1.10× gain up to the configured limit, and yaw rate gets a 0.85× gain.
 
 In paired flat-ground simulations with two observation setups (600 approaches each), mean absolute heading error at first arrival fell from 31.09° to 1.08° and from 26.40° to 1.24°. Both policies used the same gains in this comparison. Error is measured against the initial goal bearing. Some disturbed runs still stopped early or drifted after stopping. Hardware performance remains unverified.
 
