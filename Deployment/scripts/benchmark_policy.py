@@ -8,7 +8,12 @@ import onnxruntime as ort
 from sru_nav_go2.model import LearningModel
 
 MODELS = Path(__file__).resolve().parents[1] / "models"
-POLICIES = ("nav_policy.onnx", "nav_policy_r65.onnx", "nav_policy_recovery.onnx")
+POLICIES = (
+    "nav_policy.onnx",
+    "nav_policy_r65.onnx",
+    "nav_policy_recovery.onnx",
+    "nav_policy_landing.onnx",
+)
 
 
 def benchmark(name, frames):

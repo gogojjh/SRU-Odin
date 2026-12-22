@@ -51,10 +51,59 @@ run. The remaining stages fit actions on visited ascent states, add synthetic
 approaches and rehearse clear paths. Geometry is used only to generate targets.
 All outputs use exclusive creation. Keep the original run separate.
 
-## Validation limits
+## Validation limits of Recovery
 
 Isaac Sim evaluation used new layouts with the standard command scaling.
 Relative to mixrev24, low obstacle passes increased from 12/28 to 26/28.
 For forced contacts, 69/95 recovered against 56/95. Both policies had 28
 routes with repeated contact. On obstructed landings only 3/60 completed,
 with 11 contacts against 5 for mixrev24. Real walking remains unverified.
+The contact and landing counts above predate the friction fix described below.
+
+## Continuing from Recovery with the locomotion policy in the loop
+
+These scripts continue `steady980` with all its weights. A privileged planner
+labels visited states and the frozen locomotion policy executes every command
+in Isaac Sim. The deployed network interface does not change.
+
+| File | Purpose |
+|---|---|
+| `continue_cases.py` | training, development and blind layouts with duplicate checks |
+| `locomotion_teacher.py` | shortest-time planner used for labels only |
+| `isaac_rollout.py` | closed-loop collection and evaluation of teacher, original and candidates |
+| `continue_recovery.py` | supervised continuation with replay and a frozen Recovery constraint |
+| `isaac_ppo.py` | short PPO refinement in Isaac Sim |
+| `legacy_eval.py`, `physics_fix.py` | earlier matched tests with corrected contact friction |
+
+`FixedCuboid` in Isaac Sim authors a torsional patch radius of 1 m, which
+almost blocks turning on steps and landings. `physics_fix.py` sets it to zero.
+Earlier ascent, landing and contact results were measured without this fix.
+The rollout scripts need the external Isaac workspace that provides `hillrig`,
+`hill_scene` and `odin`. Usage lines are at the top of each file.
+
+### Landing weights
+
+`nav_policy_landing.onnx` has SHA-256
+`3e8696c69d95d6cf281370acbb653548e49f5755aee0ec85f7a78ae914d16b51`.
+It uses the same graph as Recovery. Starting from `steady980`, both the depth
+branch and the actor were trained in these stages.
+
+1. Three rounds of closed-loop collection and supervised updates with 3,000,
+   4,000 and 5,000 steps. Learning rates were 7e-4 for the depth branch and
+   7e-5 for the actor.
+2. PPO for 24 iterations with learning rates 5e-5 and 1e-5, contact penalty 7,
+   clearance margin 0.07 m with weight 0.35, replay weight 6 and KL limit 0.02.
+3. PPO on new layouts with the values now in `isaac_ppo.py`. The snapshot
+   after 16 iterations had the fewest landing contacts on the development sets.
+
+A replay loss against the frozen Recovery actions limits forgetting. No flat,
+clear-ascent or landing route passed by Recovery was lost in the matched tests.
+The supervised stage was repeated with a second seed. PPO was not. Rollouts,
+layouts and checkpoints are external artifacts and are not included in Git.
+
+### Known limits
+
+* 8 of 60 blocked landings still end in contact. In most of them the obstacle
+  is already beside or behind the trunk.
+* The robot does not turn back to its initial heading after a detour.
+* Overhanging obstacles, moving people and hardware were not tested.

@@ -24,49 +24,87 @@
 
 ### Go2 deployment
 
-Go2 uses `nav_policy_recovery.onnx` in simulation and on hardware. The
-[training pipeline](Train/go2_actor/README.md) updates all three actor layers
-and adds a learned depth feature branch while keeping the encoder and recurrent
-memory frozen. Recovery runs inside the network. R65 keeps the original policy
-and conditionally corrects its actions. Both Go2 variants apply a capped
-1.10× forward gain and a 0.85× yaw gain.
+Go2 uses `nav_policy_recovery.onnx` by default in simulation and on hardware.
+Three more weights ship with it. All four share `vae_encoder.onnx`, the same
+inputs and outputs, and a 5 Hz control rate.
 
-[![Go2 low-obstacle replay followed by the benchmark table for Original SRU, R65 and Recovery](./Img/go2_policy_comparison.gif)](./Img/go2_policy_comparison.mp4?raw=true)
+#### Go2 policy weights
 
-[Download the five-scene comparison (MP4, 40 s, 2.7 MB)](./Img/go2_policy_comparison.mp4?raw=true)
+| Policy | File in `Deployment/models/` | Select with | What was trained |
+|---|---|---|---|
+| **Original** | `nav_policy.onnx` (7.1 MB) | `original_policy:=true` | Upstream SRU weights, unchanged |
+| **R65** | `nav_policy_r65.onnx` (21.6 MB) | `SRU_GO2_POLICY=r65` | Original kept inside, plus a network that conditionally corrects its actions |
+| **Recovery** (default) | `nav_policy_recovery.onnx` (7.7 MB) | nothing to set | All three actor layers and a new depth branch. Encoder and memory stay frozen |
+| **Landing** (candidate) | `nav_policy_landing.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing` | Same network as Recovery, trained further in Isaac Sim with the locomotion policy in the loop |
 
-The video replays recorded Isaac Sim joint motion at 3× speed. Each column
-holds its final pose when the run ends. The numbers below the robots summarize
-the full test category. The clips show low obstacles, straight travel, recovery
-after forced wall contact, a seven-step climb and a blocked landing where
-Recovery hits the obstacle. The last frame includes Jetson inference latency.
+| Policy | Good at | Weak at |
+|---|---|---|
+| **Original** | Climbs clear stairs. Leaves about half of the dead ends | Hits most obstacles. Often arrives turned about 30° away from the straight course |
+| **R65** | Straightest walking. Climbs all clear stairs. No contact on blocked landings | Poor avoidance of low boxes. Waits below the stairs when the landing is blocked. About 3× the inference time |
+| **Recovery** | Reliable avoidance on flat ground. Fair recovery after contact | Stays in dead ends or touches their walls. Rarely passes an obstacle on a landing |
+| **Landing** | Backs out of dead ends and detours. Recovers after contact. Passes most obstacles on landings | Still touches some landing obstacles (8/60). Arrives turned about 60° after a detour |
 
-| Matched evaluation | Original | R65 | Recovery |
+**Which one to use.** Keep Recovery as the default. Use Landing in simulation
+when a route has blocked landings or dead ends. It missed our limit of 5
+contacts in 60 blocked landings, so it does not replace the default yet. Use
+R65 or Original for comparison and rollback. None of the learned policies
+crouches. Low boxes are passed by walking around them, and overhanging obstacles
+were not tested. **Walking on hardware is unverified for Recovery and Landing.**
+
+Recovery, Landing and R65 apply a capped 1.10× forward gain and a 0.85× yaw
+gain. `original_policy:=true` also restores the original gains. The
+[training pipeline](Train/go2_actor/README.md) describes both training stages.
+
+#### Comparison in Isaac Sim
+
+[![Go2 replay of Original, Recovery and Landing at low boxes, a dead end and a blocked landing](./Img/go2_policy_landing.gif)](./Img/go2_policy_landing.mp4?raw=true)
+
+[Download the eight-scene comparison (MP4, 94 s, 4.1 MB)](./Img/go2_policy_landing.mp4?raw=true)
+
+The video replays recorded joint motion at 1.5× speed. The number in each
+column header is the result of the full test category. The last scene is a
+failure case where all three policies touch the obstacle.
+
+| Matched evaluation | Original | R65 | Recovery | Landing |
+|---|---:|---:|---:|---:|
+| Flat routes completed | 113/196 | 131/196 | 185/196 | **195/196** |
+| Low boxes passed (flat subset) | 2/28 | 2/28 | 26/28 | **28/28** |
+| Staggered panels passed (flat subset) | 10/28 | 9/28 | 20/28 | **27/28** |
+| Open-ground absolute heading error | 32.65° | **0.62°** | 2.11° | 0.75° |
+| Dead ends left, goal reached without contact | 14/28 | 4/28 | 0/28 | **28/28** |
+| Dead ends with contact | 11/28 | 6/28 | 13/28 | **0/28** |
+| Recovered after forced contact | 60/95 | 60/95 | 70/95 | **95/95** |
+| Clear ascents completed | 93/96 | **96/96** | 93/96 | 95/96 |
+| Blocked landings completed | 1/60 | 0/60 | 2/60 | **37/60** |
+| Blocked landings with contact | 54/60 | **0/60** | 13/60 | 8/60 |
+| Jetson latency median / p95 (ms) | 5.32 / 6.76 | 16.43 / 19.35 | 5.63 / 6.94 | 5.61 / 6.90 |
+
+These routes were viewed during development of Landing. A new set of 232
+layouts was run once after its weights were fixed. R65 was not part of it.
+
+| Unseen layouts | Original | Recovery | Landing |
 |---|---:|---:|---:|
-| Flat routes completed | 113/196 | 131/196 | 185/196 |
-| Low obstacles cleared (flat subset) | 2/28 | 2/28 | 26/28 |
-| Open-ground absolute heading error | 32.65° | 0.61° | 2.11° |
-| Dead ends stopped without contact | 0/28 | 17/28 | 13/28 |
-| Recovered after forced contact | 58/95 | 58/95 | 69/95 |
-| Clear ascents completed | 64/96 | 96/96 | 95/96 |
-| Obstructed landings completed | 0/60 | 0/60 | 3/60 |
-| Obstructed landings with contact | 57/60 | 0/60 | 11/60 |
-| Jetson latency median / p95 (ms) | 5.38 / 6.47 | 16.29 / 18.68 | 5.51 / 6.88 |
+| Passable landings completed without contact | 8/76 | 16/76 | **61/76** |
+| All blocked landings with contact | 81/120 | 32/120 | **6/120** |
+| Dead ends left without contact | 16/24 | 0/24 | **24/24** |
 
-Isaac Sim used the same layouts and Go2 command gains for all three networks.
-Completion requires settling within 0.25 m at ≤0.10 m/s without a collision or
-posture failure. Heading error is measured against the straight goal bearing
-at termination. Dead ends use the final second before the commanded stop.
-The recovery test counts 95 of 96 perturbations with matched first-contact
-times and allows contact. R65 timed out on all 60 obstructed landings.
-Recovery still makes contact in 11 of these cases. Walking on hardware is unverified.
+All networks used the same layouts and Go2 command gains. Completion requires
+settling within 0.25 m at ≤0.10 m/s without a collision or posture failure.
+Heading error is measured against the straight goal bearing. The contact test
+counts 95 of 96 perturbations with matched first-contact times. R65 stayed
+below the stairs on all 60 blocked landings.
+
+**Earlier numbers changed.** Isaac Sim's `FixedCuboid` sets a 1 m torsional
+contact patch, which almost stopped the robot from turning on steps. Ascent,
+landing and contact results published here before were measured with that
+error. For example, Original completed 64/96 clear ascents then and 93/96 now.
+Flat-ground results were not affected.
 
 Latency covers one warmed prediction including resizing a 640×480 depth frame,
 VAE encoding, policy inference and output scaling. It excludes ROS and robot
 response. Jetson AGX Orin used ONNX Runtime 1.17.3 on CPU, four threads,
-batch one, 900 timed calls per network across three rotated rounds. Run
+batch one, 1,200 timed calls per network across four rotated rounds. Run
 `PYTHONPATH=Deployment/src python Deployment/scripts/benchmark_policy.py`.
-Set `SRU_GO2_POLICY=r65` for `nav_policy_r65.onnx`.
 
 - **Deployment** — Run `roslaunch sru_nav_go2_ros1 sru_nav_go2.launch` after building this checkout. Add `sim:=true` for simulation with body-frame twist. Add `original_policy:=true` in either mode to use the unchanged `nav_policy.onnx` and original gains.
 - **Training** — From `Train/`, run `bash scripts/train_go2_scratch.sh --original-policy` to use the original Go2 PPO configuration. The same flag works in `train.py`. Without it, Go2 PPO uses nominal scales [0.60, 0.27, 0.90] and the deployment gains. Scratch training starts with new weights and does not recreate the fine-tuning stages for recovery.
@@ -169,7 +207,7 @@ SRU_GO2_ODIN1/
 │   ├── config/sru_nav.yaml     #   The ONLY file users normally edit
 │   ├── launch/sru_nav_go2.launch
 │   ├── scripts/                #   setup_conda_env.sh, launch_sru_nav.sh, verify_port.sh
-│   ├── models/                 #   vae_encoder.onnx + nav_policy_recovery.onnx + R65 and original policies
+│   ├── models/                 #   vae_encoder.onnx + four Go2 policies (Recovery is the default)
 │   └── docs/                   #   DEPLOY_GO2_NX.md, PORTING_GUIDE(_EN).md
 ├── Train/                      # Isaac Sim 4.5 Docker training environment
 │   ├── Dockerfile              #   Base: nvcr.io/nvidia/isaac-sim:4.5.0

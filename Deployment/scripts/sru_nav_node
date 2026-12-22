@@ -43,6 +43,7 @@ def main():
     policies = {
         'recovery': 'nav_policy_recovery.onnx',
         'steady980': 'nav_policy_recovery.onnx',  # Legacy experiment tag.
+        'landing': 'nav_policy_landing.onnx',
         'r65': 'nav_policy_r65.onnx',
     }
     if original_policy:
@@ -50,7 +51,7 @@ def main():
     elif variant in policies:
         policy_name = policies[variant]
     else:
-        raise ValueError('~go2_policy must be recovery or r65')
+        raise ValueError('~go2_policy must be recovery, landing or r65')
     try:
         vae_model_path = _resolve_model_path(vae_param, 'vae_encoder.onnx')
         policy_model_path = _resolve_model_path(pol_param, policy_name)

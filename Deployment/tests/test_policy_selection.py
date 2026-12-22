@@ -31,6 +31,7 @@ class PolicySelectionTests(unittest.TestCase):
         for settings, filename in [
             ({}, "nav_policy_recovery.onnx"),
             ({"go2_policy": "steady980"}, "nav_policy_recovery.onnx"),
+            ({"go2_policy": "landing"}, "nav_policy_landing.onnx"),
             ({"go2_policy": "r65"}, "nav_policy_r65.onnx"),
             ({"original_policy": True, "go2_policy": "r65"}, "nav_policy.onnx"),
         ]:
