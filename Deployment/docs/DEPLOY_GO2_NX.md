@@ -18,8 +18,8 @@ catkin_make
 source devel/setup.bash
 ```
 
-> 模型 ONNX 文件位于 `sru_nav_go2_ros1/models/` 下（软链到 `sru-robot-deployment/.../deployment_policies/`）。
-> 部署到 Go2 NX 时如果没有原仓库，把 `vae_encoder.onnx` 与 `nav_policy.onnx` 直接拷到 `sru_nav_go2_ros1/models/` 即可。
+> 此分支在 `Deployment/models/` 中包含共享的 `vae_encoder.onnx`、默认的纠偏模型 `go2_policy.onnx` 和原始模型 `nav_policy.onnx`。
+> 在导航节点的 roslaunch 命令后加 `original_policy:=true` 可恢复原权重和原增益。
 
 ---
 

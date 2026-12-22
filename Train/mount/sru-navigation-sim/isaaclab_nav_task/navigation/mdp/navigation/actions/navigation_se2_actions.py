@@ -179,6 +179,13 @@ class PerceptiveNavigationSE2Action(ActionTerm):
         else:
             raise ValueError(f"Unknown policy distribution type: {self.cfg.policy_distr_type}")
 
+        if self.cfg.go2_command_gains:
+            # Match deployment before applying domain randomization and filtering.
+            command = self._processed_navigation_velocity_actions
+            vx = command[:, 0]
+            command[:, 0] = torch.where(vx > 0, (vx * 1.10).clamp(max=1.0), vx)
+            command[:, 2] *= 0.85
+
         # compute the current speed of the robot to generate low-level actions based on the current speed
         observations = self._env.observation_manager.compute_group(group_name=self.cfg.observation_group)
         base_lin_vel = observations[:, 0:3]

@@ -37,6 +37,7 @@ class PerceptiveNavigationSE2ActionCfg(ActionTermCfg):
     """Path to the low level policy file."""
     observation_group: str = "policy"
     """Observation group to use for the low level policy."""
+    go2_command_gains: bool = False
     policy_scaling: list[float] = [1.0, 1.0, 1.0]
     """Policy dependent scaling for the actions [vx, vy, w]."""
     reorder_joint_list: list[str] | None = None

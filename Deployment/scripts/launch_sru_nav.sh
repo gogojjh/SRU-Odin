@@ -28,8 +28,10 @@ CATKIN_WS="${CATKIN_WS:-$HOME/code/odin_sru_nav}"
 
 EXTRA_ARGS=""
 NODE_ONLY=0
+ORIGINAL_POLICY=false
 for arg in "$@"; do
   case "$arg" in
+    original_policy:=*) ORIGINAL_POLICY="${arg#original_policy:=}" ;;
     --node-only)      NODE_ONLY=1 ;;
     *) EXTRA_ARGS="$EXTRA_ARGS $arg" ;;
   esac
@@ -112,8 +114,8 @@ fi
 if [ "$NODE_ONLY" -eq 1 ]; then
   exec rosrun sru_nav_go2_ros1 sru_nav_node \
        __ns:= \
-       _vae_model_path:="" _policy_model_path:=""
+       _original_policy:="$ORIGINAL_POLICY" _vae_model_path:="" _policy_model_path:=""
 else
   # shellcheck disable=SC2086
-  exec roslaunch sru_nav_go2_ros1 sru_nav_go2.launch $EXTRA_ARGS
+  exec roslaunch sru_nav_go2_ros1 sru_nav_go2.launch original_policy:="$ORIGINAL_POLICY" $EXTRA_ARGS
 fi

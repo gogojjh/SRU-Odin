@@ -1,6 +1,6 @@
 """SRU Navigation learning model (ONNX Runtime).
 
-Identical inference pipeline to the original ROS2 deployment. No ROS deps.
+Go2 command calibration is applied after ONNX inference. No ROS deps.
 """
 
 import time
@@ -32,7 +32,9 @@ class LearningModel:
     """
 
     def __init__(self, preprocess_model_path, policy_model_path,
-                 policy_scale=None, intra_op_num_threads=4):
+                 policy_scale=None, intra_op_num_threads=4,
+                 original_policy=False):
+        self._original_policy = original_policy
         available_providers = ort.get_available_providers()
 
         if 'CUDAExecutionProvider' in available_providers:
@@ -176,6 +178,10 @@ class LearningModel:
 
         cmd_vel = np.tanh(raw_action) * self._policy_scale
         cmd_vel = cmd_vel.squeeze(0)
+        if not self._original_policy:
+            if cmd_vel[0] > 0:
+                cmd_vel[0] = min(cmd_vel[0] * 1.10, self._policy_scale[0])
+            cmd_vel[2] *= 0.85
         raw_action = raw_action.squeeze(0)
 
         self.last_vae_ms = (vae_done - step_start) * 1000.0

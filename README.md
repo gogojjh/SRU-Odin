@@ -22,6 +22,15 @@
 
 ---
 
+### Go2 deployment
+
+This branch defaults to `go2_policy.onnx`. A learned correction reduces the tendency to turn left while approaching a straight-ahead or nearby goal. Forward commands get a 1.10× gain up to the configured limit, and yaw rate gets a 0.85× gain.
+
+In paired flat-ground simulations with two observation setups (600 approaches each), mean absolute heading error at first arrival fell from 31.09° to 1.08° and from 26.40° to 1.24°. Both policies used the same gains in this comparison. Error is measured against the initial goal bearing. Some disturbed runs still stopped early or drifted after stopping. Hardware performance remains unverified.
+
+- **Deployment** — Run `roslaunch sru_nav_go2_ros1 sru_nav_go2.launch` after building this checkout. Add `sim:=true` for simulation with body-frame twist. Add `original_policy:=true` in either mode to use the unchanged `nav_policy.onnx` and original gains.
+- **Training** — From `Train/`, run `bash scripts/train_go2_scratch.sh --original-policy` to use the original Go2 PPO configuration. The same flag works in `train.py`. Without it, Go2 PPO uses nominal scales [0.60, 0.27, 0.90] and the deployment gains. Scratch training starts with new weights and does not recreate the separately learned correction embedded in the shipped ONNX.
+
 ## 1. Introduction
 
 **SRU × Odin** brings the ETH RSL **SRU** (*Spatially-Enhanced Recurrent Memory for
@@ -88,7 +97,7 @@ Project page: <https://michaelfyang.github.io/sru-project-website/>
                                                 ▼
    ┌──────────────────────────────── POLICY EXPORT ────────────────────────────────┐
    │   model_best.pt  ──►  policy.onnx   (obs[1,2576] + h/c[1,1,512] → act[1,3])     │
-   │   (deployment split: vae_encoder.onnx  +  nav_policy.onnx)                      │
+   │   (deployment split: vae_encoder.onnx  +  go2_policy.onnx)                      │
    └───────────────────────────────────────────┬──────────────────────────────────┘
                                                 │  copy into Deployment/models/
                                                 ▼
@@ -120,7 +129,7 @@ SRU_GO2_ODIN1/
 │   ├── config/sru_nav.yaml     #   The ONLY file users normally edit
 │   ├── launch/sru_nav_go2.launch
 │   ├── scripts/                #   setup_conda_env.sh, launch_sru_nav.sh, verify_port.sh
-│   ├── models/                 #   vae_encoder.onnx + nav_policy.onnx (user-supplied)
+│   ├── models/                 #   vae_encoder.onnx + go2_policy.onnx + original nav_policy.onnx
 │   └── docs/                   #   DEPLOY_GO2_NX.md, PORTING_GUIDE(_EN).md
 ├── Train/                      # Isaac Sim 4.5 Docker training environment
 │   ├── Dockerfile              #   Base: nvcr.io/nvidia/isaac-sim:4.5.0
@@ -307,7 +316,7 @@ Useful flags (from `scripts/export_onnx.py`):
 | `--jit`        | off            | Also export a TorchScript `policy.pt`    |
 | `--verbose`    | off            | Print inferred config + architecture     |
 
-Copy the exported model(s) into `Deployment/models/` for on-robot inference.
+Keep new exports separate from the bundled weights. Check the I/O contract below before deployment. The ROS node applies `tanh` to raw actions.
 
 ---
 
@@ -331,7 +340,7 @@ recurrent actor can be validated independently:
 | Model              | Inputs                                   | Outputs                            |
 | ------------------ | ---------------------------------------- | ---------------------------------- |
 | `vae_encoder.onnx` | `input` `(B, 1, 40, 64)`                 | `mu` `(B, 64, 5, 8)`               |
-| `nav_policy.onnx`  | `obs` `(B, 2576)`, `h` `(1, B, 512)`, `c` `(1, B, 512)` | `actions` `(B, 3)`, `h_new`, `c_new` |
+| `go2_policy.onnx` or `nav_policy.onnx` | `obs` `(B, 2576)`, `h` `(1, B, 512)`, `c` `(1, B, 512)` | `actions` `(B, 3)`, `h_new`, `c_new` |
 
 > **Note:** The node discovers tensor names via `session.get_inputs()[i].name` **and**
 > asserts them against this contract at startup — a shape mismatch raises immediately rather

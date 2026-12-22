@@ -19,6 +19,14 @@
 #   * Output goes to outputs/logs/rsl_rl/<EXPERIMENT>/<timestamp>_<RUN_NAME>/.
 set -e
 
+POLICY_FLAG=""
+if [[ $# == 1 && $1 == --original-policy ]]; then
+  POLICY_FLAG=--original-policy
+elif [[ $# != 0 ]]; then
+  echo "Usage: $0 [--original-policy]" >&2
+  exit 2
+fi
+
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 NUM_ENVS="${NUM_ENVS:-24}"
@@ -78,7 +86,7 @@ docker run --rm $GPU_FLAG \
   -v "$REPO_ROOT/mount/rsl_rl:/workspace/rsl_rl" \
   --entrypoint bash sru-nav:latest -lc \
   "./isaaclab.sh -p source/isaaclab_nav_task/scripts/train.py \
-      --task $TASK \
+      --task $TASK $POLICY_FLAG \
       --num_envs $NUM_ENVS \
       --max_iterations $MAX_ITER \
       --seed $SEED \

@@ -8,6 +8,7 @@
   <!-- ============================================================== -->
   <!-- Top-level arguments                                              -->
   <!-- ============================================================== -->
+  <arg name="original_policy" default="false" doc="Use the original weights and command gains."/>
   <arg name="sim"               default="false" doc="Treat odom twist as already in base frame."/>
 
   <!-- 目标点/速度指令话题名，默认跟 config/sru_nav.yaml 里写的一样（独立跑
@@ -108,6 +109,7 @@
   <node pkg="sru_nav_go2_ros1" type="sru_nav_node" name="sru_nav_node"
         output="screen" required="true" launch-prefix="$(arg python_bin)">
     <rosparam command="load" file="$(find sru_nav_go2_ros1)/config/sru_nav.yaml"/>
+    <param name="original_policy" type="bool" value="$(arg original_policy)"/>
     <param name="use_sim"          value="$(arg sim)"/>
     <!-- 放在 rosparam load 之后才能盖住 yaml 里写死的 /goal_pose、/cmd_vel -->
     <param name="goal_topic"       value="$(arg goal_topic)"/>

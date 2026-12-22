@@ -36,9 +36,10 @@ sru_nav_go2_ros1/
 ├── README.md
 ├── config/sru_nav.yaml             # all runtime parameters
 ├── launch/sru_nav_go2.launch       # static TF + main node
-├── models/                         # symlinks to deployment_policies/
-│   ├── vae_encoder.onnx -> ../../sru-robot-deployment/.../vae_encoder.onnx
-│   └── nav_policy.onnx  -> ../../sru-robot-deployment/.../nav_policy.onnx
+├── models/
+│   ├── vae_encoder.onnx
+│   ├── go2_policy.onnx              # default with left-turn correction
+│   └── nav_policy.onnx              # original weights
 ├── scripts/sru_nav_node            # executable rospy entry point
 └── src/sru_nav_go2/                # importable Python package
     ├── constants.py                # tunables (Go2-conservative defaults)
@@ -70,6 +71,11 @@ For Jetson with CUDA, install the JetPack-matched `onnxruntime-gpu` wheel from
 [NVIDIA's Jetson Zoo](https://elinux.org/Jetson_Zoo#ONNX_Runtime).
 
 ## Run
+
+The default Go2 policy reduces leftward turning near straight-ahead goals.
+Append `original_policy:=true` to the navigation launch command to restore
+the original weights and gains. Leave `policy_model_path` empty for this mode.
+A custom path uses the Go2 gains. Missing models stop startup.
 
 ```bash
 # 1) Bring up Odin1 (publishes /odin1/depth_img_competetion and /odin1/odometry)

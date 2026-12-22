@@ -12,37 +12,14 @@ from sru_nav_go2 import constants
 
 
 def _resolve_model_path(param_value, default_basename):
-    """Resolve a model path: absolute path if given, else look under
-    <package>/models/<default_basename>, else fall back to the original
-    sru-robot-deployment/rl_nav_controller/deployment_policies/ folder if
-    present alongside this package's workspace.
-    """
-    if param_value and os.path.isabs(param_value) and os.path.exists(param_value):
-        return param_value
-
-    rp = rospkg.RosPack()
-    try:
-        pkg_path = rp.get_path('sru_nav_go2_ros1')
-    except rospkg.ResourceNotFound:
-        pkg_path = None
-
-    candidates = []
     if param_value:
-        candidates.append(param_value)
-    if pkg_path:
-        candidates.append(os.path.join(pkg_path, 'models', default_basename))
-        # Sibling deployment_policies folder (when sources are checked out together)
-        candidates.append(os.path.join(
-            pkg_path, '..', '..', 'sru-robot-deployment',
-            'rl_nav_controller', 'deployment_policies', default_basename))
-
-    for c in candidates:
-        if c and os.path.exists(c):
-            return os.path.abspath(c)
-
-    raise FileNotFoundError(
-        'Could not locate {} (checked: {})'.format(default_basename, candidates)
-    )
+        path = os.path.abspath(param_value)
+    else:
+        package = rospkg.RosPack().get_path('sru_nav_go2_ros1')
+        path = os.path.join(package, 'models', default_basename)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    return path
 
 
 def main():
@@ -57,9 +34,15 @@ def main():
     # --- Models ---------------------------------------------------------
     vae_param = rospy.get_param('~vae_model_path', '')
     pol_param = rospy.get_param('~policy_model_path', '')
+    original_policy = rospy.get_param('~original_policy', False)
+    if not isinstance(original_policy, bool):
+        raise ValueError('~original_policy must be a boolean')
+    if original_policy and pol_param:
+        raise ValueError('Clear ~policy_model_path before selecting the original policy')
+    policy_name = 'nav_policy.onnx' if original_policy else 'go2_policy.onnx'
     try:
         vae_model_path = _resolve_model_path(vae_param, 'vae_encoder.onnx')
-        policy_model_path = _resolve_model_path(pol_param, 'nav_policy.onnx')
+        policy_model_path = _resolve_model_path(pol_param, policy_name)
     except FileNotFoundError as exc:
         rospy.logerr(str(exc))
         sys.exit(1)
@@ -102,6 +85,7 @@ def main():
         max_depth=max_depth,
         control_frequency=control_frequency,
         policy_scale=policy_scale,
+        original_policy=original_policy,
         lateral_velocity_scale=lateral_velocity_scale,
         low_pass_filter_coef=low_pass_filter_coef,
         arrive_goal_threshold=arrive_goal_threshold,

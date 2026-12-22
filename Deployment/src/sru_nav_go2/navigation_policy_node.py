@@ -48,7 +48,8 @@ class NavigationPolicyNode(object):
                  low_pass_filter_coef=None,
                  arrive_goal_threshold=constants.ARRIVE_GOAL_THRESHOLD,
                  use_sim=False,
-                 reset_hidden_on_goal_jump=True):
+                 reset_hidden_on_goal_jump=True,
+                 original_policy=False):
         # Configuration
         self.use_sim = use_sim
         self.min_depth = float(min_depth)
@@ -80,6 +81,7 @@ class NavigationPolicyNode(object):
             preprocess_model_path=preprocess_model_path,
             policy_model_path=policy_model_path,
             policy_scale=policy_scale,
+            original_policy=original_policy,
         )
         self.visualization_manager = VisualizationManager()
 
