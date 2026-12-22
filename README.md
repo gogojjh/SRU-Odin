@@ -24,9 +24,49 @@
 
 ### Go2 deployment
 
-Go2 defaults to `steady980.onnx` in simulation and on hardware. It uses a [fine-tuned actor](Train/go2_actor/README.md) with a learned depth feature branch and frozen recurrent memory. It runs without a separate recovery controller. Compared with mixrev24 in Isaac Sim, flat routes completed rose from 165/196 to 185/196 and recoveries from 56/95 to 69/95. Contacts on obstructed landings rose from 5/60 to 11/60. Mean signed left drift on open ground increased from 0.69 to 1.18 cm. Hardware walking is unverified.
+The [Go2 deployment branch](https://github.com/gogojjh/SRU-Odin/tree/go2-deployment#go2-deployment)
+names the default [fine-tuned actor](Train/go2_actor/README.md) `nav_policy_recovery.onnx`.
+On this branch, the same weights are called `steady980.onnx` (Recovery).
+Set `SRU_GO2_POLICY=r65` to use `go2_policy.onnx` (R65).
 
-Set `SRU_GO2_POLICY=r65` to run the previous `go2_policy.onnx` with its conditional left-drift correction. Forward commands get a 1.10× gain up to the configured limit, and yaw rate gets a 0.85× gain.
+[![Go2 low-obstacle replay followed by the benchmark table for Original SRU, R65 and Recovery](./Img/go2_policy_comparison.gif)](./Img/go2_policy_comparison.mp4?raw=true)
+
+[Download the five-scene comparison (MP4, 40 s, 2.7 MB)](./Img/go2_policy_comparison.mp4?raw=true)
+
+The video replays recorded Isaac Sim joint motion at 3× speed. Each column
+holds its final pose when the run ends. The numbers below the robots summarize
+the full test category. The clips show low obstacles, straight travel, recovery
+after forced wall contact, a seven-step climb and a blocked landing where
+Recovery hits the obstacle. The last frame includes Jetson inference latency.
+
+| Matched evaluation | Original | R65 | Recovery |
+|---|---:|---:|---:|
+| Flat routes completed | 113/196 | 131/196 | 185/196 |
+| Low obstacles cleared (flat subset) | 2/28 | 2/28 | 26/28 |
+| Open-ground absolute heading error | 32.65° | 0.61° | 2.11° |
+| Dead ends stopped without contact | 0/28 | 17/28 | 13/28 |
+| Recovered after forced contact | 58/95 | 58/95 | 69/95 |
+| Clear ascents completed | 64/96 | 96/96 | 95/96 |
+| Obstructed landings completed | 0/60 | 0/60 | 3/60 |
+| Obstructed landings with contact | 57/60 | 0/60 | 11/60 |
+| Jetson latency median / p95 (ms) | 5.38 / 6.47 | 16.29 / 18.68 | 5.51 / 6.88 |
+
+Isaac Sim used the same layouts and Go2 command gains for all three networks.
+Completion requires settling within 0.25 m at ≤0.10 m/s without a collision or
+posture failure. Heading error is measured against the straight goal bearing
+at termination. Dead ends use the final second before the commanded stop.
+The recovery test counts 95 of 96 perturbations with matched first-contact
+times and allows contact. R65 timed out on all 60 obstructed landings.
+Recovery still makes contact in 11 of these cases. Walking on hardware is unverified.
+
+Latency covers one warmed prediction including resizing a 640×480 depth frame,
+VAE encoding, policy inference and output scaling. It excludes ROS and robot
+response. Jetson AGX Orin used ONNX Runtime 1.17.3 on CPU, four threads,
+batch one, 900 timed calls per network across three rotated rounds.
+
+Compared with mixrev24 in Isaac Sim, flat routes completed rose from 165/196 to 185/196 and recoveries from 56/95 to 69/95. Contacts on obstructed landings rose from 5/60 to 11/60. Mean signed left drift on open ground increased from 0.69 to 1.18 cm.
+
+R65 applies conditional left-drift correction. Forward commands get a 1.10× gain up to the configured limit, and yaw rate gets a 0.85× gain.
 
 For R65, in paired flat-ground simulations with two observation setups (600 approaches each), mean absolute heading error at first arrival fell from 31.09° to 1.08° and from 26.40° to 1.24°. Both policies used the same gains in this comparison. Error is measured against the initial goal bearing. Some disturbed runs still stopped early or drifted after stopping. Hardware performance remains unverified.
 
