@@ -31,6 +31,16 @@ memory frozen. Recovery runs inside the network. R65 keeps the original policy
 and conditionally corrects its actions. Both Go2 variants apply a capped
 1.10× forward gain and a 0.85× yaw gain.
 
+[![Go2 low-obstacle replay followed by the benchmark table for Original SRU, R65 and Recovery](./Img/go2_policy_comparison.gif)](./Img/go2_policy_comparison.mp4?raw=true)
+
+[Download the five-scene comparison (MP4, 40 s, 2.7 MB)](./Img/go2_policy_comparison.mp4?raw=true)
+
+The video replays recorded Isaac Sim joint motion at 3× speed. Each column
+holds its final pose when the run ends. The numbers below the robots summarize
+the full test category. The clips show low obstacles, straight travel, recovery
+after forced wall contact, a seven-step climb and a blocked landing where
+Recovery hits the obstacle. The last frame includes Jetson inference latency.
+
 | Matched evaluation | Original | R65 | Recovery |
 |---|---:|---:|---:|
 | Flat routes completed | 113/196 | 131/196 | 185/196 |
