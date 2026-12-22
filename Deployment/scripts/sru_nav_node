@@ -39,7 +39,14 @@ def main():
         raise ValueError('~original_policy must be a boolean')
     if original_policy and pol_param:
         raise ValueError('Clear ~policy_model_path before selecting the original policy')
-    policy_name = 'nav_policy.onnx' if original_policy else 'go2_policy.onnx'
+    variant = rospy.get_param('~go2_policy', 'steady980')
+    policies = {'steady980': 'steady980.onnx', 'r65': 'go2_policy.onnx'}
+    if original_policy:
+        policy_name = 'nav_policy.onnx'
+    elif variant in policies:
+        policy_name = policies[variant]
+    else:
+        raise ValueError('~go2_policy must be steady980 or r65')
     try:
         vae_model_path = _resolve_model_path(vae_param, 'vae_encoder.onnx')
         policy_model_path = _resolve_model_path(pol_param, policy_name)

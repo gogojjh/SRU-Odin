@@ -24,12 +24,14 @@
 
 ### Go2 deployment
 
-This branch defaults to `go2_policy.onnx`. The original policy is frozen. A conditional action head uses observations, recurrent state, intermediate features and the original action to reduce the tendency to turn left while approaching a straight-ahead or nearby goal. Forward commands get a 1.10× gain up to the configured limit, and yaw rate gets a 0.85× gain.
+Go2 defaults to `steady980.onnx` in simulation and on hardware. It uses a [fine-tuned actor](Train/go2_actor/README.md) with a learned depth feature branch and frozen recurrent memory. It runs without a separate recovery controller. Compared with mixrev24 in Isaac Sim, flat routes completed rose from 165/196 to 185/196 and recoveries from 56/95 to 69/95. Contacts on obstructed landings rose from 5/60 to 11/60. Mean signed left drift on open ground increased from 0.69 to 1.18 cm. Hardware walking is unverified.
 
-In paired flat-ground simulations with two observation setups (600 approaches each), mean absolute heading error at first arrival fell from 31.09° to 1.08° and from 26.40° to 1.24°. Both policies used the same gains in this comparison. Error is measured against the initial goal bearing. Some disturbed runs still stopped early or drifted after stopping. Hardware performance remains unverified.
+Set `SRU_GO2_POLICY=r65` to run the previous `go2_policy.onnx` with its conditional left-drift correction. Forward commands get a 1.10× gain up to the configured limit, and yaw rate gets a 0.85× gain.
+
+For R65, in paired flat-ground simulations with two observation setups (600 approaches each), mean absolute heading error at first arrival fell from 31.09° to 1.08° and from 26.40° to 1.24°. Both policies used the same gains in this comparison. Error is measured against the initial goal bearing. Some disturbed runs still stopped early or drifted after stopping. Hardware performance remains unverified.
 
 - **Deployment** — Run `roslaunch sru_nav_go2_ros1 sru_nav_go2.launch` after building this checkout. Add `sim:=true` for simulation with body-frame twist. Add `original_policy:=true` in either mode to use the unchanged `nav_policy.onnx` and original gains.
-- **Training** — From `Train/`, run `bash scripts/train_go2_scratch.sh --original-policy` to use the original Go2 PPO configuration. The same flag works in `train.py`. Without it, Go2 PPO uses nominal scales [0.60, 0.27, 0.90] and the deployment gains. Scratch training starts with new weights and does not recreate the separately learned correction embedded in the shipped ONNX.
+- **Training** — From `Train/`, run `bash scripts/train_go2_scratch.sh --original-policy` to use the original Go2 PPO configuration. The same flag works in `train.py`. Without it, Go2 PPO uses nominal scales [0.60, 0.27, 0.90] and the deployment gains. Scratch training starts with new weights and does not recreate the fine-tuning stages for steady980.
 
 ## 1. Introduction
 
@@ -97,7 +99,7 @@ Project page: <https://michaelfyang.github.io/sru-project-website/>
                                                 ▼
    ┌──────────────────────────────── POLICY EXPORT ────────────────────────────────┐
    │   model_best.pt  ──►  policy.onnx   (obs[1,2576] + h/c[1,1,512] → act[1,3])     │
-   │   (deployment split: vae_encoder.onnx  +  go2_policy.onnx)                      │
+   │   (deployment split: vae_encoder.onnx  +  steady980.onnx)                      │
    └───────────────────────────────────────────┬──────────────────────────────────┘
                                                 │  copy into Deployment/models/
                                                 ▼
@@ -129,7 +131,7 @@ SRU_GO2_ODIN1/
 │   ├── config/sru_nav.yaml     #   The ONLY file users normally edit
 │   ├── launch/sru_nav_go2.launch
 │   ├── scripts/                #   setup_conda_env.sh, launch_sru_nav.sh, verify_port.sh
-│   ├── models/                 #   vae_encoder.onnx + go2_policy.onnx + original nav_policy.onnx
+│   ├── models/                 #   vae_encoder.onnx + steady980.onnx + R65 and original policies
 │   └── docs/                   #   DEPLOY_GO2_NX.md, PORTING_GUIDE(_EN).md
 ├── Train/                      # Isaac Sim 4.5 Docker training environment
 │   ├── Dockerfile              #   Base: nvcr.io/nvidia/isaac-sim:4.5.0
@@ -340,7 +342,7 @@ recurrent actor can be validated independently:
 | Model              | Inputs                                   | Outputs                            |
 | ------------------ | ---------------------------------------- | ---------------------------------- |
 | `vae_encoder.onnx` | `input` `(B, 1, 40, 64)`                 | `mu` `(B, 64, 5, 8)`               |
-| `go2_policy.onnx` or `nav_policy.onnx` | `obs` `(B, 2576)`, `h` `(1, B, 512)`, `c` `(1, B, 512)` | `actions` `(B, 3)`, `h_new`, `c_new` |
+| `steady980.onnx`, `go2_policy.onnx` or `nav_policy.onnx` | `obs` `(B, 2576)`, `h` `(1, B, 512)`, `c` `(1, B, 512)` | `actions` `(B, 3)`, `h_new`, `c_new` |
 
 > **Note:** The node discovers tensor names via `session.get_inputs()[i].name` **and**
 > asserts them against this contract at startup — a shape mismatch raises immediately rather

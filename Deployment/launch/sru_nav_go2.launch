@@ -110,6 +110,7 @@
         output="screen" required="true" launch-prefix="$(arg python_bin)">
     <rosparam command="load" file="$(find sru_nav_go2_ros1)/config/sru_nav.yaml"/>
     <param name="original_policy" type="bool" value="$(arg original_policy)"/>
+    <param name="go2_policy" type="str" value="$(optenv SRU_GO2_POLICY steady980)"/>
     <param name="use_sim"          value="$(arg sim)"/>
     <!-- 放在 rosparam load 之后才能盖住 yaml 里写死的 /goal_pose、/cmd_vel -->
     <param name="goal_topic"       value="$(arg goal_topic)"/>
