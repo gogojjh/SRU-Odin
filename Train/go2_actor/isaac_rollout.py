@@ -3,7 +3,8 @@
 Run from the external Isaac workspace that provides hillrig, hill_scene and odin.
 usage: isaac_rollout.py OUT CASES.json JOB [JOB ...]
 JOB is NAME:DRIVER:SPEED:BETA. DRIVER is `teacher`, `original` (the unchanged
-upstream policy with the same Go2 command gains) or a Student state dict path.
+upstream policy with the same Go2 command gains), a Student state dict path or an
+exported ONNX policy.
 """
 
 import json
@@ -15,6 +16,7 @@ from pathlib import Path
 
 def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, learn=False):
     import torch
+    from disturb import Faults
     from hill_scene import HillScene
     from odin import body
     from sim import T, start
@@ -25,8 +27,11 @@ def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, l
     n, steps = len(cases), max(c["limit"] for c in cases)
     torch.manual_seed(seed)
     sc = HillScene(cases, steps=steps + 1, profile="real")
+    home, faults = [b.clone() for b in sc.boxes], Faults(cases, seed)
     rig.sample = False
+    rig.movers.rewind()
     rig.reset()
+    rig.movers.go()
     p0 = sc.base(*rig.read()[:2])
     get = lambda k: T([c.get(k, 0) for c in cases])
     goal_z = p0[:, 2:] + get("goal_z")[:, None]
@@ -54,14 +59,20 @@ def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, l
         vec = body(R, torch.cat([target - p[:, :2], goal_z - p[:, 2:]], 1))
         dist = vec.norm(dim=1, keepdim=True) + 1e-6
         state = torch.cat([vel, om, -R[:, 2], last, vec / dist, dist.log1p()], 1)
-        img = sc.depth(root, R, t)
+        rig.movers.walk.move(sc.boxes, home, t * 0.2)
+        teacher.mob = rig.movers.walk.state(t * 0.2)
+        img = faults.see(sc.depth(root, R, t), t)
         emb = enc(img)
+        h0, c0 = h, c
         base, h, c, _ = core(state, core.visual(emb), h, c)
-        x = features(core, h)
+        x = core.features(h) if hasattr(core, "features") else features(core, h)
         v, value = teacher.act(p[:, :2] - p0[:, :2], yaw, torch.cat([vel[:, :2], om[:, 2:]], 1), speed)
         label = to_raw(v)
         o = torch.cat([state, emb.flatten(1)], 1)
-        mu = label if net is None else base if net == "original" else net(x, o)
+        if isinstance(net, tuple):
+            mu, h, c = net[0](o, h0, c0)
+        else:
+            mu = label if net is None else base if net == "original" else net(x, o)
         if t % 8 == 0:
             use = torch.rand(n, device="cuda") < beta
         raw = torch.where(use[:, None], label, mu + sigma * torch.randn_like(mu))
@@ -69,7 +80,8 @@ def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, l
         push = torch.zeros_like(raw)
         push[:, 0] = 0.65
         raw = torch.where(pushing[:, None], push, raw)
-        clear = teacher.clearance(torch.arange(n, device="cuda"), *(q[:, None] for q in (p[:, 0] - p0[:, 0], p[:, 1] - p0[:, 1], yaw)))[:, 0]
+        at = [q[:, None] for q in (p[:, 0] - p0[:, 0], p[:, 1] - p0[:, 1], yaw)]
+        clear = teacher.clearance(torch.arange(n, device="cuda"), *at).minimum(teacher.moving(*at, 0.0))[:, 0]
         row = (state, (img[:, 0] * 1000).round().short(), label, raw, mu, value, live & ~pushing, p - p0, yaw, rig.force.clone(), root[:, 2], clear, use | pushing)
         if learn:
             row = (row[0], row[1][:, :1, :1]) + row[2:] + (x, o)
@@ -80,7 +92,7 @@ def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, l
         last = raw * live[:, None]
         h, c = h * live[:, None], c * live[:, None]
         cmd = (0.5 * cmd + 0.5 * sc.control(raw)) * live[:, None]
-        rig.advance(cmd)
+        rig.advance(faults.drive(cmd) * live[:, None])
     out = {k: torch.stack(v) for k, v in log.items()}
     out.update(arrived=arrived, fall=fall, hit=hit, open=teacher.open)
     return out
@@ -125,7 +137,9 @@ def main(args):
     from hillrig import Rig
 
     from frozen import Actor, Encoder
-    from locomotion_teacher import Teacher
+    from disturb import Movers, Walkers, static_walls
+    from locomotion_teacher import GRID, Teacher
+    from sequence_fit import load_memory
     from student import Student
 
     root = Path(args[0])
@@ -134,17 +148,24 @@ def main(args):
     (root / "cases.json").write_text(json.dumps(cases))
     with torch.no_grad():
         t = time.time()
-        teacher = Teacher(cases)
+        teacher = Teacher(static_walls(cases), **GRID)
         print("TEACHER", round(time.time() - t, 1), "s open", int(teacher.open.sum()), "/", len(cases), flush=True)
         rig, core, enc = Rig(len(cases), cases), Actor(), Encoder()
+        rig.movers = Movers(rig, Walkers(cases))
         for j, job in enumerate(args[2:]):
             name, driver, speed, beta = job.split(":")
-            net = driver if driver == "original" else None
-            if driver not in ("teacher", "original"):
+            net, view = driver if driver == "original" else None, core
+            if driver.endswith(".onnx"):
+                from ood_eval import policy
+                from frozen import session
+
+                net = (policy(driver, session),)
+            elif driver not in ("teacher", "original"):
                 net = Student().cuda().eval()
                 net.load_state_dict(torch.load(driver, weights_only=True))
+                view = load_memory(Path(driver).with_suffix(".mem"), core)
             t = time.time()
-            out = episode(rig, cases, teacher, net, enc, core, float(speed), float(beta), 900 + j)
+            out = episode(rig, cases, teacher, net, enc, view, float(speed), float(beta), 900 + j)
             rows = summarize(cases, out)
             print("JOB", job, round(time.time() - t, 1), "s", flush=True)
             table(rows)

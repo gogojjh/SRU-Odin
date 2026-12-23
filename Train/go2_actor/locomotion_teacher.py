@@ -5,8 +5,12 @@ layout is only called passable when the legged robot completed it without contac
 Nothing here is exported or available to the student.
 """
 
+import hashlib
 import itertools
+import json
 import math
+import os
+from pathlib import Path
 from typing import Dict, List, Tuple
 
 import numpy as np
@@ -18,6 +22,9 @@ RADIUS = 0.19
 SCALE = (0.66, 0.27, 0.765)
 HARD = 0.05  # required clearance of a planned route, m
 BIG = 90.0
+# Candidate body velocities vx, vy, wz.
+AXES = ([-0.24, -0.16, 0, 0.16, 0.24, 0.32, 0.42, 0.54], [-0.24, -0.16, 0, 0.16, 0.24], [-0.6, -0.3, 0, 0.3, 0.6])
+GRID = dict(xs=(-3.6, 226), ys=(-4.6, 185))  # covers goals beside and behind the start
 
 
 def to_raw(v: torch.Tensor) -> torch.Tensor:
@@ -28,12 +35,12 @@ def to_raw(v: torch.Tensor) -> torch.Tensor:
 
 
 class Teacher:
-    def __init__(self, cases: List[Dict], cell: float = 0.05, headings: int = 16):
+    def __init__(self, cases: List[Dict], cell: float = 0.05, headings: int = 16, xs: Tuple = (-1.7, 188), ys: Tuple = (-2.0, 81)):
         self.dev, self.cell, self.nh, self.n = "cuda", cell, headings, len(cases)
         T = lambda x: torch.as_tensor(np.asarray(x), device=self.dev).float()
-        self.x0, self.y0 = -1.7, -2.0
-        self.gx = self.x0 + cell * torch.arange(188, device=self.dev)
-        self.gy = self.y0 + cell * torch.arange(81, device=self.dev)
+        (self.x0, nx), (self.y0, ny) = xs, ys
+        self.gx = self.x0 + cell * torch.arange(nx, device=self.dev)
+        self.gy = self.y0 + cell * torch.arange(ny, device=self.dev)
         self.gh = 2 * math.pi / headings * torch.arange(headings, device=self.dev)
         m = max(len(c["boxes"]) for c in cases)
         far = [[95.0, 95.0, 0.0], [96.0, 96.0, 1.0]]
@@ -43,17 +50,25 @@ class Teacher:
         self.top = T([t["top"] if t else 60.0 for t in ter])
         self.half = T([t["width"] / 2 if t else 9.0 for t in ter])
         self.goal = T([c["targets"][0] for c in cases])
-        parts = [self._solve(i) for i in torch.arange(self.n).split(24)]
-        self.V = torch.cat([p[0] for p in parts])
-        self.open = torch.cat([p[1] for p in parts])
-        self.rest = torch.cat([p[2] for p in parts])
+        self.mob = None  # moving boxes at the current step, see disturb.Walkers.state
+        # The solve takes minutes on large grids and scene files are reused often.
+        keep = [[c["boxes"], c["targets"], c.get("terrain")] for c in cases]
+        key = hashlib.sha256(json.dumps([keep, cell, headings, xs, ys, 2]).encode()).hexdigest()[:20]
+        store = Path(os.environ["GO2_PLAN_CACHE"]) / f"{key}.pt" if os.getenv("GO2_PLAN_CACHE") else None
+        if store and store.exists():
+            self.V, self.open, self.rest = torch.load(store, map_location=self.dev, weights_only=True)
+        else:
+            # Generated scenes were already checked for a route, so one solve is enough.
+            known = torch.tensor([c.get("family") in ("blocks", "rooms", "walkers") for c in cases])
+            order = torch.cat([torch.where(known)[0], torch.where(~known)[0]])
+            parts = [self._solve(i, k) for k in (True, False) for i in torch.where(known == k)[0].split(24) if len(i)]
+            back = order.argsort().to(self.dev)
+            self.V, self.open, self.rest = (torch.cat([p[k] for p in parts])[back] for k in range(3))
+            if store:
+                torch.save((self.V.cpu(), self.open.cpu(), self.rest.cpu()), store)
         self.cands = T(
             list(
-                itertools.product(
-                    [-0.24, -0.16, 0, 0.16, 0.24, 0.32, 0.42, 0.54],
-                    [-0.24, -0.16, 0, 0.16, 0.24],
-                    [-0.6, -0.3, 0, 0.3, 0.6],
-                )
+                itertools.product(*AXES)
             )
         )
 
@@ -72,6 +87,16 @@ class Teacher:
         edge = self.half[i][lead] - 0.20 - y.abs()
         on = x > self.start[i][lead] - 0.30
         return torch.where(on, torch.minimum(out, edge), out)
+
+    def moving(self, x, y, h, ahead: float) -> torch.Tensor:
+        """Clearance (n, k) to walkers that keep their velocity for `ahead` seconds."""
+        out = torch.full_like(x, 9.0)
+        for m in [] if self.mob is None else self.mob.unbind(1):
+            for s in SPINE:
+                dx = (x + s * h.cos() - m[:, :1] - m[:, 4:5] * ahead).abs() - m[:, 2:3]
+                dy = (y + s * h.sin() - m[:, 1:2] - m[:, 5:6] * ahead).abs() - m[:, 3:4]
+                out = torch.minimum(out, torch.hypot(dx.clamp_min(0), dy.clamp_min(0)) - RADIUS)
+        return out
 
     def _times(self) -> Tuple[List[Tuple[int, int, int]], torch.Tensor]:
         moves = [m for m in itertools.product((-1, 0, 1), repeat=3) if any(m)]
@@ -100,7 +125,7 @@ class Teacher:
                 break
         return V
 
-    def _solve(self, i):
+    def _solve(self, i, known: bool = False):
         i = i.to(self.dev)
         h, x, y = torch.meshgrid(self.gh, self.gx, self.gy, indexing="ij")
         X, Y, H = (q[None].expand(len(i), *q.shape) for q in (x, y, h))
@@ -112,9 +137,9 @@ class Teacher:
         gap = torch.hypot(X - self.goal[i, 0][s4], Y - self.goal[i, 1][s4])
         # Hard reachability from the spawn pose.
         start = (torch.hypot(X, Y) < 0.08) & (H == 0)
-        reach = self._spread(
-            torch.where(start, 0.0, 1e4), times, moves, torch.ones_like(c), stair & False, c >= HARD
-        ) < 1e3
+        reach = c >= HARD
+        if not known:
+            reach = self._spread(torch.where(start, 0.0, 1e4), times, moves, torch.ones_like(c), stair & False, reach) < 1e3
         goal = reach & (gap < 0.19)
         ok = goal.flatten(1).any(1)
         # Closed route: hold a square stance facing the barrier, clear of the last step.
@@ -141,10 +166,11 @@ class Teacher:
             out = out + wt * self.V[i, (W + c) % self.nh, U + a, Q + b].float()
         return out
 
-    def act(self, pos, yaw, vel, speed: float = 1.0) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Return velocity targets and current time-to-go. vel is body (vx, vy, wz)."""
+    def costs(self, pos, yaw, vel, speed: float = 1.0):
+        """Look-ahead cost in seconds of every candidate, the candidates and the forward scale."""
         n, i = self.n, torch.arange(self.n, device=self.dev)
-        here = self.clearance(i, pos[:, :1], pos[:, 1:2], yaw[:, None])
+        now_at = (pos[:, :1], pos[:, 1:2], yaw[:, None])
+        here = self.clearance(i, *now_at).minimum(self.moving(*now_at, 0.0))
         k = self.cands[None].repeat(n, 1, 1)
         # Slow down beside obstacles. They leave the forward camera view while passing.
         k[..., 0] *= speed * (here / 0.18).clamp(0.55, 1.0)
@@ -155,8 +181,19 @@ class Teacher:
             x = pos[:, :1] + mid.cos() * m[..., 0] - mid.sin() * m[..., 1]
             y = pos[:, 1:2] + mid.sin() * m[..., 0] + mid.cos() * m[..., 1]
             h = yaw[:, None] + m[..., 2]
-            c = self.clearance(i, x, y, h)
+            c = self.clearance(i, x, y, h).minimum(self.moving(x, y, h, span) - 0.05)
             cost = cost + weight * self.value(x, y, h) + 1.5 * F.relu(0.05 - c) / 0.05 + 8 * (c < 0.0)
+        if self.mob is not None:
+            m = 0.17 * vel[:, None] + 1.5 * k
+            x = pos[:, :1] + yaw[:, None].cos() * m[..., 0] - yaw[:, None].sin() * m[..., 1]
+            y = pos[:, 1:2] + yaw[:, None].sin() * m[..., 0] + yaw[:, None].cos() * m[..., 1]
+            cost = cost + 2.0 * F.relu(0.15 - self.moving(x, y, yaw[:, None] + m[..., 2], 1.6)) / 0.15
+        return cost, k, speed * (here / 0.18).clamp(0.55, 1.0)[:, 0]
+
+    def act(self, pos, yaw, vel, speed: float = 1.0) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Return velocity targets and current time-to-go. vel is body (vx, vy, wz)."""
+        i = torch.arange(self.n, device=self.dev)
+        cost, k, _ = self.costs(pos, yaw, vel, speed)
         p = (-(cost - cost.amin(1, keepdim=True)) / 0.03).softmax(1)
         now = self.value(pos[:, :1], pos[:, 1:2], yaw[:, None])[:, 0]
         v = (p[..., None] * k).sum(1)

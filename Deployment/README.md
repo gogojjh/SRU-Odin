@@ -38,8 +38,9 @@ sru_nav_go2_ros1/
 ├── launch/sru_nav_go2.launch       # static TF + main node
 ├── models/
 │   ├── vae_encoder.onnx
-│   ├── nav_policy_recovery.onnx     # default fine-tuned Go2 actor
-│   ├── nav_policy_landing.onnx      # candidate, blocked landings and dead ends
+│   ├── nav_policy_recovery.onnx     # earlier fine-tuned Go2 actor
+│   ├── nav_policy_landing.onnx      # first continuation, blocked landings and dead ends
+│   ├── nav_policy_landing_v2.onnx   # default Go2 actor
 │   ├── nav_policy_r65.onnx          # previous R65 policy
 │   └── nav_policy.onnx              # original weights
 ├── scripts/sru_nav_node            # executable rospy entry point
@@ -74,12 +75,11 @@ For Jetson with CUDA, install the JetPack-matched `onnxruntime-gpu` wheel from
 
 ## Run
 
-Go2 defaults to the recovery actor in simulation and on hardware. It improved
-low-obstacle avoidance and post-contact recovery in simulation. Contact on
-obstructed landings increased. Hardware walking has not been validated.
-Set `SRU_GO2_POLICY=landing` before launch to select the newer simulation
-candidate, or `SRU_GO2_POLICY=r65` for the previous Go2 policy. The
-[policy guide](../README.md#go2-policy-weights) explains the differences.
+Go2 defaults to Landing v2 in simulation and on hardware. In simulation it
+avoids obstacles better than the earlier weights, but it often fails in narrow
+corridors with a turn. Hardware walking has not been validated.
+Set `SRU_GO2_POLICY` to `landing`, `recovery` or `r65` before launch to roll
+back. The [policy guide](../README.md#go2-policy-weights) explains the differences.
 Append `original_policy:=true` to the navigation launch command to restore
 the original weights and gains. Leave `policy_model_path` empty for this mode.
 The old filenames `steady980.onnx` and `go2_policy.onnx` remain aliases.

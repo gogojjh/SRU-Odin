@@ -11,7 +11,7 @@ import time
 import traceback
 from pathlib import Path
 
-SIGMA, GAMMA, LAM = 0.13, 0.985, 0.95
+SIGMA, GAMMA, LAM = 0.13, 0.99, 0.95
 
 
 def rewards(out, cases):
@@ -20,10 +20,12 @@ def rewards(out, cases):
 
     live, V = out["live"], out["value"]
     hit = out["force"] > 1.0
-    r = 0.35 * (V[:-1] - V[1:]).clamp(-1.5, 1.5) - 0.02
+    r = 0.35 * (V[:-1] - V[1:]).clamp(-1.5, 1.5)
+    # Waiting must cost more than trying a detour, except on closed layouts.
+    r = r - torch.where(out["open"], 0.05, 0.02)
     r = r - 0.45 * F.relu(0.10 - out["clear"][1:]) / 0.10
     kick = torch.tensor([bool(c.get("kick")) for c in cases], device="cuda")
-    r = r - hit[1:].float() * torch.where(kick, 0.6, 11.0)
+    r = r - hit[1:].float() * torch.where(kick, 0.6, 9.0)
     speed = out["state"][1:, :, :2].norm(dim=2)
     r = r - 0.4 * speed * ((~out["open"]) & (V[1:] < 0.4))
     ends = live[:-1] & ~live[1:]
@@ -41,13 +43,15 @@ def main(source, scenes, tag, iterations, seed):
 
     from frozen import Actor, Encoder
     from isaac_rollout import episode, summarize
-    from locomotion_teacher import Teacher
+    from disturb import Movers, Walkers, static_walls
+    from locomotion_teacher import GRID, Teacher
     from student import Student, dump, root
 
     cases = json.loads(Path(scenes).read_text())
     with torch.no_grad():
-        teacher = Teacher(cases)
+        teacher = Teacher(static_walls(cases), **GRID)
         rig, core, enc = Rig(len(cases), cases), Actor(), Encoder()
+        rig.movers = Movers(rig, Walkers(cases))
     torch.manual_seed(seed)
     net = Student().cuda()
     net.load_state_dict(torch.load(source, weights_only=True), strict=True)
@@ -55,6 +59,9 @@ def main(source, scenes, tag, iterations, seed):
     bank = torch.load(root / "dset.pt", weights_only=True, map_location="cuda")
     old = [bank[bank[:, -1] == g] for g in (0, 1, 2, 4)]
     critic = nn.Sequential(nn.Linear(520, 192), nn.ELU(), nn.Linear(192, 64), nn.ELU(), nn.Linear(64, 1)).cuda()
+    warm = Path(source).with_suffix(".critic")
+    if warm.exists():
+        critic.load_state_dict(torch.load(warm, weights_only=True))
     vo = torch.optim.Adam(critic.parameters(), lr=1e-3)
     opt = torch.optim.Adam(
         [
@@ -63,7 +70,7 @@ def main(source, scenes, tag, iterations, seed):
         ],
         eps=1e-5,
     )
-    fam = torch.tensor([c["family"] in ("landing",) for c in cases], device="cuda").float()
+    fam = torch.tensor([bool(c.get("terrain")) for c in cases], device="cuda").float()
     for ep in range(iterations + 1):
         t0 = time.time()
         with torch.no_grad():
@@ -91,6 +98,7 @@ def main(source, scenes, tag, iterations, seed):
             for j, b in enumerate((1, q["arrived"], q["hit"])):
                 g[j] += int(b)
         kl = torch.zeros(())
+        clean = sum(q["arrived"] and not q["fall"] and (not q["hit"] or c["family"] == "contact") for q, c in zip(rows, cases)) / len(rows)
         for k in range(8 if ep == 0 else 4):
             for j in torch.randperm(len(ad), device="cuda").split(3072):
                 vl = nn.functional.smooth_l1_loss(critic(Q[j]).flatten(), target[j])
@@ -113,10 +121,11 @@ def main(source, scenes, tag, iterations, seed):
                 opt.step()
             with torch.no_grad():
                 kl = (net(X, O) - M).square().sum(1).mean() * 0.5 / SIGMA**2
-        print("PPO", ep, "ret %.2f" % float(r.sum(0).mean()), "kl %.4f" % float(kl), "vl %.3f" % float(vl), rate, "%.0fs" % (time.time() - t0), flush=True)
+        print("PPO", ep, "clean %.3f" % clean, "ret %.2f" % float(r.sum(0).mean()), "kl %.4f" % float(kl), "vl %.3f" % float(vl), rate, "%.0fs" % (time.time() - t0), flush=True)
         del out, X, O, Q, Z
-        if ep in (8, 16, iterations) and ep:
+        if ep and (ep % 8 == 0 or ep == iterations):
             dump(net, f"{tag}_{ep}")
+            torch.save(critic.state_dict(), root / f"{tag}_{ep}.critic")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ Arm A trains the depth branch. Arm B also trains the dense actor at a tenth of t
 """
 
 import argparse
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -14,12 +15,33 @@ import numpy as np
 import torch
 from torch import nn
 
+from disturb import Walkers, static_walls
 from frozen import Actor, Encoder
 from sim import D
-from locomotion_teacher import Teacher, to_raw
+from locomotion_teacher import GRID, Teacher, to_raw
 from student import Student, configure, dump, features, root
 
 REPLAY = {0: 200, 1: 240, 2: 240, 4: 30}  # motion, avoidance, ascent, recovery
+# Scene bucket -> rows per batch. "near" repeats states close to platform obstacles.
+SHARE = {"landing": 180, "deadend": 60, "contact": 80, "flat": 100, "near": 90, "blocks": 210, "rooms": 110, "platforms": 80, "walkers": 60}
+BUCKETS = list(SHARE)
+
+
+def corrupt(depth: torch.Tensor, rng: torch.Generator) -> torch.Tensor:
+    """Random dropout, short blackouts and one-frame lag, constant per scene. depth is (T, n, H, W)."""
+    T, n = depth.shape[:2]
+    u = lambda *s: torch.rand(*s, device=D, generator=rng)
+    rate = u(n) * 0.6 * (u(n) < 0.6)
+    first, every, length = (u(n) * 18).long() + 2, (u(n) * 20).long() + 10, (u(n) * 6).long() * (u(n) < 0.45)
+    late = u(n) < 0.35
+    clock = torch.arange(T, device=D)[:, None]
+    dark = (clock >= first) & ((clock - first) % every < length)
+    past = torch.cat([depth[:1], depth[:-1]])
+    out = torch.where(late[None, :, None, None], past, depth)
+    out = out.masked_fill(dark[..., None, None], 0.0)
+    for t in range(T):
+        out[t].masked_fill_(u(n, *depth.shape[2:]) < rate[:, None, None], 0.0)
+    return out
 
 
 @torch.no_grad()
@@ -32,21 +54,25 @@ def load_rollout(folder: Path, core: Actor, enc: Encoder) -> Dict[str, torch.Ten
         or (not p["open"] and not p["hit"] and not p["fall"])
         for p, c in zip(proof, cases)
     ]
-    kinds = ["landing", "deadend", "contact"]
-    kind = torch.tensor([kinds.index(c["family"]) if c["family"] in kinds else 3 for c in cases], device=D)
+    kind = torch.tensor([BUCKETS.index(c["family"] if c["family"] in SHARE else "platforms" if c.get("terrain") else "flat") for c in cases], device=D)
+    walkers, rng = Walkers(cases), torch.Generator(D).manual_seed(len(cases))
     valid = torch.tensor(valid, device=D)
     rows: List[torch.Tensor] = []
-    teacher = Teacher(cases)
-    for path in sorted(folder.glob("*.npz")):
+    teacher = Teacher(static_walls(cases), **GRID)
+    # Each rollout is replayed twice: as recorded and with extra sensor faults.
+    for path, faulty in [(p, f) for p in sorted(folder.glob("*.npz")) for f in (False, True)]:
         z = np.load(path)
         state, depth = torch.tensor(z["state"], device=D), torch.tensor(z["depth"], device=D) * 0.001
         live, clear = torch.tensor(z["live"], device=D), torch.tensor(z["clear"], device=D)
         pos, yaw = torch.tensor(z["pos"], device=D), torch.tensor(z["yaw"], device=D)
+        if faulty:
+            depth = corrupt(depth, rng)
         h = c = torch.zeros(len(cases), 512, device=D)
         for t in range(len(live)):
             emb = enc(depth[t][:, None])
             _, h, c, _ = core(state[t], core.visual(emb), h, c)
             # Labels depend only on the visited state, so old rollouts follow the current teacher.
+            teacher.mob = walkers.state(t * 0.2)
             v, _ = teacher.act(pos[t, :, :2], yaw[t], state[t][:, [0, 1, 5]])
             label = to_raw(v)
             use = live[t] & valid
@@ -55,9 +81,9 @@ def load_rollout(folder: Path, core: Actor, enc: Encoder) -> Dict[str, torch.Ten
             if use.any():
                 row = torch.cat([features(core, h), state[t], emb.flatten(1), label, kind[:, None]], 1)
                 rows.append(row[use].half())
-                near = use & (clear[t] < 0.14) & (kind == 0)
+                near = use & (clear[t] < 0.14) & ((kind == 0) | (kind == BUCKETS.index("platforms")))
                 if near.any():
-                    row[:, -1] = 4
+                    row[:, -1] = BUCKETS.index("near")
                     rows.append(row[near].half())
     data = torch.cat(rows)
     print(folder.name, "valid", int(valid.sum()), "/", len(cases), "rows", torch.bincount(data[:, -1].long()).tolist(), flush=True)
@@ -95,9 +121,11 @@ def main() -> None:
     bank = torch.load(root / "dset.pt", weights_only=True, map_location=D)
     # Old platform (3) and mixed stop (5) rows teach waiting at the stair foot.
     old = {g: bank[bank[:, -1] == g] for g in REPLAY}
-    new = torch.cat([load_rollout(root / f, core, enc) for f in args.rollouts.split(",")])
-    groups = [new[new[:, -1] == k] for k in range(5)]
+    new = [load_rollout(root / f, core, enc) for f in args.rollouts.split(",")]
+    groups = [torch.cat([q[q[:, -1] == k] for q in new]) for k in range(len(BUCKETS))]
+    share = [n for g, n in zip(groups, SHARE.values()) if len(g)]
     groups = [g for g in groups if len(g)]
+    del new
     probe = torch.cat([pick(old[g], 700) for g in (0, 1, 2)])
     with torch.no_grad():
         base = anchor(probe[:, :512], probe[:, 512:-4])
@@ -110,7 +138,6 @@ def main() -> None:
         weight_decay=1e-4,
     )
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.steps, eta_min=2e-5)
-    share = {5: (270, 100, 120, 100, 170), 4: (300, 130, 150, 120), 3: (330, 170, 200), 2: (400, 300), 1: (700,)}[len(groups)]
     for it in range(args.steps):
         z = torch.cat([pick(old[g], n) for g, n in REPLAY.items()])
         z[:, :512] += torch.randn_like(z[:, :512]) * 0.003

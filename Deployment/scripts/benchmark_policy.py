@@ -13,6 +13,7 @@ POLICIES = (
     "nav_policy_r65.onnx",
     "nav_policy_recovery.onnx",
     "nav_policy_landing.onnx",
+    "nav_policy_landing_v2.onnx",
 )
 
 

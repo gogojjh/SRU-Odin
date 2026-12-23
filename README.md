@@ -24,8 +24,8 @@
 
 ### Go2 deployment
 
-Go2 uses `nav_policy_recovery.onnx` by default in simulation and on hardware.
-Three more weights ship with it. All four share `vae_encoder.onnx`, the same
+Go2 uses `nav_policy_landing_v2.onnx` by default in simulation and on hardware.
+Four more weights ship with it. All five share `vae_encoder.onnx`, the same
 inputs and outputs, and a 5 Hz control rate.
 
 #### Go2 policy weights
@@ -34,53 +34,86 @@ inputs and outputs, and a 5 Hz control rate.
 |---|---|---|---|
 | **Original** | `nav_policy.onnx` (7.1 MB) | `original_policy:=true` | Upstream SRU weights, unchanged |
 | **R65** | `nav_policy_r65.onnx` (21.6 MB) | `SRU_GO2_POLICY=r65` | Original kept inside, plus a network that conditionally corrects its actions |
-| **Recovery** (default) | `nav_policy_recovery.onnx` (7.7 MB) | nothing to set | All three actor layers and a new depth branch. Encoder and memory stay frozen |
-| **Landing** (candidate) | `nav_policy_landing.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing` | Same network as Recovery, trained further in Isaac Sim with the locomotion policy in the loop |
+| **Recovery** | `nav_policy_recovery.onnx` (7.7 MB) | `SRU_GO2_POLICY=recovery` | All three actor layers and a new depth branch. Encoder and memory stay frozen |
+| **Landing** | `nav_policy_landing.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing` | Same network as Recovery, trained further in Isaac Sim with the locomotion policy in the loop |
+| **Landing v2** (default) | `nav_policy_landing_v2.onnx` (7.7 MB) | nothing to set | Same network, continued from Recovery on 19 sets of random scenes. The memory is fine-tuned too |
 
 | Policy | Good at | Weak at |
 |---|---|---|
 | **Original** | Climbs clear stairs. Leaves about half of the dead ends | Hits most obstacles. Often arrives turned about 30° away from the straight course |
 | **R65** | Straightest walking. Climbs all clear stairs. No contact on blocked landings | Poor avoidance of low boxes. Waits below the stairs when the landing is blocked. About 3× the inference time |
 | **Recovery** | Reliable avoidance on flat ground. Fair recovery after contact | Stays in dead ends or touches their walls. Rarely passes an obstacle on a landing |
-| **Landing** | Backs out of dead ends and detours. Recovers after contact. Passes most obstacles on landings | Still touches some landing obstacles (8/60). Arrives turned about 60° after a detour |
+| **Landing** | Backs out of dead ends and detours. Recovers after contact. Passes most obstacles on landings | Stops in front of long walls and in cluttered layouts. Still touches some landing obstacles (8/60) |
+| **Landing v2** | Best in random clutter, around long walls and tables, and on landings (4/60 contacts) | Reverses back and forth in narrow corridors with a turn. Stands still when 20–40% of the depth image is missing in blocks |
 
-**Which one to use.** Keep Recovery as the default. Use Landing in simulation
-when a route has blocked landings or dead ends. It missed our limit of 5
-contacts in 60 blocked landings, so it does not replace the default yet. Use
+**Which one to use.** Landing v2 is the default. Switch to Landing or Recovery
+when a route has narrow corridors with junctions or right-angle corners. Use
 R65 or Original for comparison and rollback. None of the learned policies
-crouches. Low boxes are passed by walking around them, and overhanging obstacles
-were not tested. **Walking on hardware is unverified for Recovery and Landing.**
+crouches. Low boxes are passed by walking around them. People who approach from
+the side are outside the camera view and are usually touched. **Walking on
+hardware is unverified for Recovery, Landing and Landing v2.**
 
-Recovery, Landing and R65 apply a capped 1.10× forward gain and a 0.85× yaw
+All weights except Original apply a capped 1.10× forward gain and a 0.85× yaw
 gain. `original_policy:=true` also restores the original gains. The
-[training pipeline](Train/go2_actor/README.md) describes both training stages.
+[training pipeline](Train/go2_actor/README.md) describes all training stages.
 
 #### Comparison in Isaac Sim
 
-[![Go2 replay of Original, Recovery and Landing at low boxes, a dead end and a blocked landing](./Img/go2_policy_landing.gif)](./Img/go2_policy_landing.mp4?raw=true)
+[![Go2 replay of Original, Recovery and Landing v2 on a blocked landing, a pocket and a corridor junction](./Img/go2_policy_landing_v2.gif)](./Img/go2_policy_landing_v2.mp4?raw=true)
 
-[Download the eight-scene comparison (MP4, 94 s, 4.1 MB)](./Img/go2_policy_landing.mp4?raw=true)
+[Download the 16-scene comparison (MP4, 5 min, 6.2 MB)](./Img/go2_policy_landing_v2.mp4?raw=true)
 
-The video replays recorded joint motion at 1.5× speed. The number in each
-column header is the result of the full test category. The last scene is a
-failure case where all three policies touch the obstacle.
+The video replays recorded joint motion at 1.5× speed and marks each scene as
+in or out of distribution. It shows the first scene of every listed type,
+including types that Landing v2 fails. The number in each column header is the
+result over all scenes of that type.
 
-| Matched evaluation | Original | R65 | Recovery | Landing |
-|---|---:|---:|---:|---:|
-| Flat routes completed | 113/196 | 131/196 | 185/196 | **195/196** |
-| Low boxes passed (flat subset) | 2/28 | 2/28 | 26/28 | **28/28** |
-| Staggered panels passed (flat subset) | 10/28 | 9/28 | 20/28 | **27/28** |
-| Open-ground absolute heading error | 32.65° | **0.62°** | 2.11° | 0.75° |
-| Dead ends left, goal reached without contact | 14/28 | 4/28 | 0/28 | **28/28** |
-| Dead ends with contact | 11/28 | 6/28 | 13/28 | **0/28** |
-| Recovered after forced contact | 60/95 | 60/95 | 70/95 | **95/95** |
-| Clear ascents completed | 93/96 | **96/96** | 93/96 | 95/96 |
-| Blocked landings completed | 1/60 | 0/60 | 2/60 | **37/60** |
-| Blocked landings with contact | 54/60 | **0/60** | 13/60 | 8/60 |
-| Jetson latency median / p95 (ms) | 5.32 / 6.76 | 16.43 / 19.35 | 5.63 / 6.94 | 5.61 / 6.90 |
+These scenes were run once, after the Landing v2 weights were fixed. A scene is
+solved when the robot arrives without contact, or stops without contact when no
+route exists. After a forced contact only arrival counts.
 
-These routes were viewed during development of Landing. A new set of 232
-layouts was run once after its weights were fixed. R65 was not part of it.
+| Final test | Original | R65 | Recovery | Landing | Landing v2 |
+|---|---:|---:|---:|---:|---:|
+| In distribution, earlier scene types, new layouts | 100/220 | 115/220 | 127/220 | 212/220 | **215/220** |
+| In distribution, new random clutter, rooms and platforms | 55/136 | 53/136 | 64/136 | 67/136 | **101/136** |
+| Out of distribution, 15 new scene types | 111/240 | 89/240 | 140/240 | **168/240** | 167/240 |
+| Out of distribution, first 16 scene types | 131/384 | 133/384 | 210/384 | 207/384 | **291/384** |
+
+The first 16 types are not a strict out-of-distribution test for Landing v2.
+Their earlier results guided the design of its training scenes, and new layouts
+of these types were used to choose the weights. The random clutter row is new to
+all policies except Landing v2. Landing v2 solves 74% of random clutter scenes
+seen in training and 74% of unseen ones, so the test shows no overfitting to
+individual layouts.
+
+| Selected new scene types | Original | R65 | Recovery | Landing | Landing v2 |
+|---|---:|---:|---:|---:|---:|
+| Pocket of walls | 10/16 | 8/16 | 3/16 | 4/16 | **15/16** |
+| Hanging shelf | 15/16 | 11/16 | 4/16 | 13/16 | **16/16** |
+| Pillars on a landing | 10/16 | 0/16 | 11/16 | **16/16** | **16/16** |
+| Corridor junction | 4/16 | 3/16 | 7/16 | **9/16** | 1/16 |
+| Two moving people | 0/16 | 0/16 | **4/16** | 3/16 | 1/16 |
+| 20–40% of the depth image missing in blocks | **5/16** | 4/16 | **5/16** | **5/16** | 0/16 |
+
+The older matched tests below were viewed during development.
+
+| Matched evaluation | Original | R65 | Recovery | Landing | Landing v2 |
+|---|---:|---:|---:|---:|---:|
+| Flat routes completed | 113/196 | 131/196 | 185/196 | **195/196** | 188/196 |
+| Low boxes passed (flat subset) | 2/28 | 2/28 | 26/28 | **28/28** | **28/28** |
+| Missing or delayed depth passed (flat subset) | 5/28 | 16/28 | 27/28 | **28/28** | 22/28 |
+| Staggered panels passed (flat subset) | 10/28 | 9/28 | 20/28 | **27/28** | **27/28** |
+| Open-ground absolute heading error | 32.65° | **0.62°** | 2.11° | 0.75° | 2.41° |
+| Dead ends left, goal reached without contact | 14/28 | 4/28 | 0/28 | **28/28** | **28/28** |
+| Dead ends with contact | 11/28 | 6/28 | 13/28 | **0/28** | **0/28** |
+| Recovered after forced contact | 60/95 | 60/95 | 70/95 | **95/95** | **95/95** |
+| Clear ascents completed | 93/96 | **96/96** | 93/96 | 95/96 | 95/96 |
+| Blocked landings completed | 1/60 | 0/60 | 2/60 | **37/60** | 31/60 |
+| Blocked landings with contact | 54/60 | **0/60** | 13/60 | 8/60 | 4/60 |
+| Jetson latency median / p95 (ms) | 4.98 / 5.15 | 15.01 / 15.22 | 5.30 / 5.37 | 5.30 / 5.37 | 5.32 / 5.68 |
+
+A separate set of 232 layouts was run once after the Landing weights were
+fixed. R65 and Landing v2 are not listed there.
 
 | Unseen layouts | Original | Recovery | Landing |
 |---|---:|---:|---:|
@@ -103,7 +136,7 @@ Flat-ground results were not affected.
 Latency covers one warmed prediction including resizing a 640×480 depth frame,
 VAE encoding, policy inference and output scaling. It excludes ROS and robot
 response. Jetson AGX Orin used ONNX Runtime 1.17.3 on CPU, four threads,
-batch one, 1,200 timed calls per network across four rotated rounds. Run
+batch one, 1,500 timed calls per network across five rotated rounds. Run
 `PYTHONPATH=Deployment/src python Deployment/scripts/benchmark_policy.py`.
 
 - **Deployment** — Run `roslaunch sru_nav_go2_ros1 sru_nav_go2.launch` after building this checkout. Add `sim:=true` for simulation with body-frame twist. Add `original_policy:=true` in either mode to use the unchanged `nav_policy.onnx` and original gains.
@@ -175,7 +208,7 @@ Project page: <https://michaelfyang.github.io/sru-project-website/>
                                                 ▼
    ┌──────────────────────────────── POLICY EXPORT ────────────────────────────────┐
    │   model_best.pt  ──►  policy.onnx   (obs[1,2576] + h/c[1,1,512] → act[1,3])     │
-   │   (deployment split: vae_encoder.onnx  +  nav_policy_recovery.onnx)                      │
+   │   (deployment split: vae_encoder.onnx  +  nav_policy_landing_v2.onnx)                    │
    └───────────────────────────────────────────┬──────────────────────────────────┘
                                                 │  copy into Deployment/models/
                                                 ▼
@@ -207,7 +240,7 @@ SRU_GO2_ODIN1/
 │   ├── config/sru_nav.yaml     #   The ONLY file users normally edit
 │   ├── launch/sru_nav_go2.launch
 │   ├── scripts/                #   setup_conda_env.sh, launch_sru_nav.sh, verify_port.sh
-│   ├── models/                 #   vae_encoder.onnx + four Go2 policies (Recovery is the default)
+│   ├── models/                 #   vae_encoder.onnx + five Go2 policies (Landing v2 is the default)
 │   └── docs/                   #   DEPLOY_GO2_NX.md, PORTING_GUIDE(_EN).md
 ├── Train/                      # Isaac Sim 4.5 Docker training environment
 │   ├── Dockerfile              #   Base: nvcr.io/nvidia/isaac-sim:4.5.0
@@ -418,7 +451,7 @@ recurrent actor can be validated independently:
 | Model              | Inputs                                   | Outputs                            |
 | ------------------ | ---------------------------------------- | ---------------------------------- |
 | `vae_encoder.onnx` | `input` `(B, 1, 40, 64)`                 | `mu` `(B, 64, 5, 8)`               |
-| `nav_policy_recovery.onnx`, `nav_policy_r65.onnx` or `nav_policy.onnx` | `obs` `(B, 2576)`, `h` `(1, B, 512)`, `c` `(1, B, 512)` | `actions` `(B, 3)`, `h_new`, `c_new` |
+| any `nav_policy*.onnx` | `obs` `(B, 2576)`, `h` `(1, B, 512)`, `c` `(1, B, 512)` | `actions` `(B, 3)`, `h_new`, `c_new` |
 
 > **Note:** The node discovers tensor names via `session.get_inputs()[i].name` **and**
 > asserts them against this contract at startup — a shape mismatch raises immediately rather

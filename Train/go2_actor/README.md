@@ -106,4 +106,43 @@ layouts and checkpoints are external artifacts and are not included in Git.
 * 8 of 60 blocked landings still end in contact. In most of them the obstacle
   is already beside or behind the trunk.
 * The robot does not turn back to its initial heading after a detour.
-* Overhanging obstacles, moving people and hardware were not tested.
+* Hardware was not tested.
+
+## Landing v2: random scenes and memory fine-tuning
+
+`nav_policy_landing_v2.onnx` has SHA-256
+`21c17a7f0c7313e7d536de36907029fd15feffa43c6a7fcd064ccfb210c893eb`.
+The network interface and latency do not change.
+
+| File | Purpose |
+|---|---|
+| `general_cases.py` | random clutter, rooms, platforms and moving obstacles |
+| `disturb.py` | depth faults, delays and moving obstacles |
+| `ood_cases.py`, `ood_eval.py` | 31 held-out scene types and their evaluation |
+| `sequence_fit.py` | supervised training over whole sequences, with the memory included |
+| `seq_check.py` | compares the PyTorch model with the exported ONNX file |
+| `suite_table.py`, `average.py` | result tables, weight averaging |
+| `tunedpolicy.py` | runs the earlier matched tests on a policy with fine-tuned memory |
+
+1. A privileged planner labels the states that the current policy visits. Each
+   round uses new layouts. The final run mixes 18 data sets: 17 with random
+   scenes and one from the earlier scene types.
+2. The loss combines action imitation with the planner cost of the chosen
+   velocity (`--plan 0.3`). The cost keeps left and right detours from being
+   averaged into a collision.
+3. Recovery actions constrain simple scenes to limit forgetting.
+4. Two stages follow the first random-scene model: 4,000 steps with seed 41 and
+   3,500 steps with seed 51. Their selection scores (0.809 and 0.811–0.823)
+   differ by about the run-to-run noise, so training stopped there.
+
+Training, selection and final scenes were checked for duplicate layouts. The
+weights were fixed before the first run on the final scenes.
+
+### Known limits of Landing v2
+
+* Corridor junctions 1/16 and right-angle corners 6/24. The robot mostly
+  reverses back and forth until the time limit.
+* It stands still when 20–40% of the depth image is missing in blocks (0/16).
+* It falls short of Landing in the matched tests with missing or delayed depth
+  (22/28 against 28/28) and on open ground (2.41° against 0.75° heading error).
+* Obstacles that approach from the side are not visible and are usually touched.
