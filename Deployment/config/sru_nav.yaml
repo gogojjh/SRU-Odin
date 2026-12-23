@@ -20,14 +20,15 @@ max_depth: 10.0                                  # meters
 control_frequency: 5.0                           # Hz (matches training)
 # Conservative defaults for Go2 (original B2W used [1.5, 1.0, 1.0]). Tune up
 # gradually during real testing.
-policy_scale: [0.60, 0.27, 0.90]                 # [vx_max, vy_max, omega_max]
+policy_scale: [0.80, 0.27, 0.90]                 # [vx_max, vy_max, omega_max]
 # 必须与 go2_bridge.yaml 的 max_vx/max_vy/max_wz 保持一致：桥那边是硬截断
 # (go2_core/sport.py 的 _clamp)，不是等比缩放。SRU 是闭环策略，如果这三个
 # 值对不上，策略以为自己在按 policy_scale 跑，实际速度被桥直接剪掉一截，
 # 下一步的动作判断就基于错误的自身状态，容易越走越偏、左右摇摆。
-# 转弯半径 R=vx/omega=0.60/0.90=0.67 m，比训练时的 1.5 m 小，转向相对偏快。
+# 前进 0.60→0.80：用户 2026-12-23 定，真机和仿真共用；改后还没上真机走过，第一次在空旷处试。
+# 转弯半径 R=vx/omega=0.80/0.90=0.89 m，比训练时的 1.5 m 小，转向相对偏快。
 # 真机若出现"转过头再反打"的画龙式左右摇摆，两条退路：把 omega 退回
-# 0.60（R=1.0），或者把 vx 一起提到 0.90（同样 R=1.0，但会改变最大前进速度）。
+# 0.60（R=1.33），或者把 vx 退回 0.60（go2_bridge.yaml 的 max_vx 一起退）。
 lateral_velocity_scale: 1.0                      # 额外叠加在 vy 上的阻尼系数，1.0=不衰减
 # 保持 1.0 即用满 policy_scale[1] 的横移能力(训练时 vy 通道有 0.6~1.0 m/s
 # 可用)。调小会压低 vy 实际上限，策略横移避障的余地变小，只能更多依赖
