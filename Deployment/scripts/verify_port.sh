@@ -118,6 +118,7 @@ req_files=(
   "models/nav_policy_landing.onnx"
   "models/nav_policy_landing_v2.onnx"
   "models/nav_policy_landing_v3.onnx"
+  "models/nav_policy_landing_v4.onnx"
   "models/nav_policy_r65.onnx"
   "models/nav_policy.onnx"
 )
@@ -199,7 +200,7 @@ section "5. ONNX models — load test"
 # -----------------------------------------------------------------------------
 
 if command -v python >/dev/null && python -c "import onnxruntime" 2>/dev/null; then
-  for f in "models/vae_encoder.onnx" "models/nav_policy_recovery.onnx" "models/nav_policy_landing.onnx" "models/nav_policy_landing_v2.onnx" "models/nav_policy_landing_v3.onnx" "models/nav_policy_r65.onnx" "models/nav_policy.onnx"; do
+  for f in "models/vae_encoder.onnx" "models/nav_policy_recovery.onnx" "models/nav_policy_landing.onnx" "models/nav_policy_landing_v2.onnx" "models/nav_policy_landing_v3.onnx" "models/nav_policy_landing_v4.onnx" "models/nav_policy_r65.onnx" "models/nav_policy.onnx"; do
     full="${PKG_DIR}/${f}"
     if [ -f "$full" ]; then
       if python - <<EOF 2>/dev/null

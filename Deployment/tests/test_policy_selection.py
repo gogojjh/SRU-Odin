@@ -31,6 +31,7 @@ class PolicySelectionTests(unittest.TestCase):
         for settings, filename in [
             ({}, "nav_policy_landing_v3.onnx"),
             ({"go2_policy": "landing_v3"}, "nav_policy_landing_v3.onnx"),
+            ({"go2_policy": "landing_v4"}, "nav_policy_landing_v4.onnx"),
             ({"go2_policy": "landing_v2"}, "nav_policy_landing_v2.onnx"),
             ({"go2_policy": "recovery"}, "nav_policy_recovery.onnx"),
             ({"go2_policy": "steady980"}, "nav_policy_recovery.onnx"),
@@ -46,7 +47,7 @@ class PolicySelectionTests(unittest.TestCase):
                 self.assertEqual(
                     kwargs["original_policy"], filename == "nav_policy.onnx"
                 )
-                fast = filename == "nav_policy_landing_v3.onnx"
+                fast = filename in ("nav_policy_landing_v3.onnx", "nav_policy_landing_v4.onnx")
                 self.assertEqual(kwargs["policy_scale"], [1.5 if fast else 0.8, 0.27, 0.9])
 
     def test_unknown_variant_and_conflicting_custom_model_are_rejected(self):

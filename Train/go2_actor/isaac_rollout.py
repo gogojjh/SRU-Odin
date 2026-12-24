@@ -16,7 +16,7 @@ from pathlib import Path
 
 def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, learn=False):
     import torch
-    from disturb import Faults
+    from disturb import Drift, Faults
     from hill_scene import HillScene
     from odin import body
     from sim import T, start
@@ -27,7 +27,7 @@ def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, l
     n, steps = len(cases), max(c["limit"] for c in cases)
     torch.manual_seed(seed)
     sc = HillScene(cases, steps=steps + 1, profile="real")
-    home, faults = [b.clone() for b in sc.boxes], Faults(cases, seed)
+    home, faults, drift = [b.clone() for b in sc.boxes], Faults(cases, seed), Drift(cases)
     rig.sample = False
     rig.movers.rewind()
     rig.reset()
@@ -80,6 +80,8 @@ def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, l
         push = torch.zeros_like(raw)
         push[:, 0] = to_raw(T([[0.38, 0.0, 0.0]]))[0, 0]
         raw = torch.where(pushing[:, None], push, raw)
+        raw, led = drift.apply(raw, t)  # these steps are not the driver's and are not trained on
+        pushing = pushing | led
         at = [q[:, None] for q in (p[:, 0] - p0[:, 0], p[:, 1] - p0[:, 1], yaw)]
         clear = teacher.clearance(torch.arange(n, device="cuda"), *at).minimum(teacher.moving(*at, 0.0))[:, 0]
         row = (state, (img[:, 0] * 1000).round().short(), label, raw, mu, value, live & ~pushing, p - p0, yaw, rig.force.clone(), root[:, 2], clear, use | pushing)

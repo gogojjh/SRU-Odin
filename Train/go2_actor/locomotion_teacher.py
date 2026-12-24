@@ -69,19 +69,29 @@ class Teacher:
         self.mob = None  # moving boxes at the current step, see disturb.Walkers.state
         # The solve takes minutes on large grids and scene files are reused often.
         keep = [[c["boxes"], c["targets"], c.get("terrain")] for c in cases]
-        key = hashlib.sha256(json.dumps([keep, cell, headings, xs, ys, VX, BRAKE, STAIR, 3]).encode()).hexdigest()[:20]
-        store = Path(os.environ["GO2_PLAN_CACHE"]) / f"{key}.pt" if os.getenv("GO2_PLAN_CACHE") else None
+        name = lambda version: hashlib.sha256(json.dumps([keep, cell, headings, xs, ys, VX, BRAKE, STAIR, version]).encode()).hexdigest()[:20] + ".pt"
+        store = Path(os.environ["GO2_PLAN_CACHE"]) / name(4) if os.getenv("GO2_PLAN_CACHE") else None
+        # Version 3 treated the floor beside a platform as outside. Scenes without terrain are unchanged and reused.
+        prior = Path(os.getenv("GO2_PLAN_PRIOR", "/nonexistent")) / name(3)
         if store and store.exists():
             self.V, self.open, self.rest = torch.load(store, map_location=self.dev, weights_only=True)
         else:
+            todo = torch.ones(len(cases), dtype=torch.bool)
+            if prior.exists():
+                self.V, self.open, self.rest = torch.load(prior, map_location=self.dev, weights_only=True)
+                todo = torch.tensor([bool(c.get("terrain")) for c in cases])
             # Generated scenes were already checked for a route, so one solve is enough.
             known = torch.tensor([c.get("family") in ("blocks", "rooms", "walkers", "halls") for c in cases])
             far = torch.tensor([c["targets"][0][0] > 6.95 or bool(c.get("terrain") and c["terrain"]["finish"] > 7.9) for c in cases])
-            jobs = [(i, k, f) for k in (True, False) for f in (False, True) for i in torch.where((known == k) & (far == f))[0].split(24) if len(i)]
-            order = torch.cat([i for i, _, _ in jobs])
-            parts = [self._solve(i, k, nx if f else min(nx, SHORT)) for i, k, f in jobs]
-            back = order.argsort().to(self.dev)
-            self.V, self.open, self.rest = (torch.cat([p[k] for p in parts])[back] for k in range(3))
+            jobs = [(i, k, f) for k in (True, False) for f in (False, True) for i in torch.where((known == k) & (far == f) & todo)[0].split(24) if len(i)]
+            if jobs:
+                order = torch.cat([i for i, _, _ in jobs]).to(self.dev)
+                parts = [self._solve(i, k, nx if f else min(nx, SHORT)) for i, k, f in jobs]
+                new = [torch.cat([p[k] for p in parts]) for k in range(3)]
+                if prior.exists():
+                    self.V[order], self.open[order], self.rest[order] = new
+                else:
+                    self.V, self.open, self.rest = (q[order.argsort()] for q in new)
             if store:
                 torch.save((self.V.cpu(), self.open.cpu(), self.rest.cpu()), store)
         self.cands = T(
@@ -93,7 +103,11 @@ class Teacher:
     def clearance(self, i, x, y, h) -> torch.Tensor:
         """Capsule to obstacle or platform edge distance. Broadcast over trailing dims."""
         lead = (slice(None),) + (None,) * (x.dim() - 1)
-        out = torch.full_like(x, 9.0)
+        out, wall = torch.full_like(x, 9.0), torch.full_like(x, 9.0)
+        down, half = self.down[i][lead], self.half[i][lead]
+        # Platform body along x: from the first riser on, or up to the last one when walking down.
+        lo = torch.where(down, -BIG, self.start[i][lead])
+        hi = torch.where(down, self.top[i][lead], BIG)
         for s in SPINE:
             px, py = x + s * h.cos(), y + s * h.sin()
             for k in range(self.box.shape[1]):
@@ -101,10 +115,13 @@ class Teacher:
                 dx = px - px.clamp(b[:, 0, 0][lead], b[:, 1, 0][lead])
                 dy = py - py.clamp(b[:, 0, 1][lead], b[:, 1, 1][lead])
                 out = torch.minimum(out, torch.hypot(dx, dy) - RADIUS)
+            wall = torch.minimum(wall, torch.hypot(px - px.clamp(lo, hi), F.relu(py.abs() - half)) - RADIUS)
         # The evaluation counts the trunk centre outside half width - 0.20 as leaving.
-        edge = self.half[i][lead] - 0.20 - y.abs()
-        on = torch.where(self.down[i][lead], x < self.top[i][lead] + 0.30, x > self.start[i][lead] - 0.30)
-        return torch.where(on, torch.minimum(out, edge), out)
+        edge = half - 0.20 - y.abs()
+        on = torch.where(down, x < self.top[i][lead] + 0.30, x > self.start[i][lead] - 0.30)
+        # Beside the platform the robot stands on the floor and the platform is a wall.
+        # Without this the floor there has no route and no meaningful label.
+        return torch.where(on, torch.minimum(out, torch.where(y.abs() > half, wall, edge)), out)
 
     def moving(self, x, y, h, ahead: float) -> torch.Tensor:
         """Clearance (n, k) to walkers that keep their velocity for `ahead` seconds."""
@@ -159,6 +176,8 @@ class Teacher:
         c = self.clearance(i, X, Y, H)
         s4 = (slice(None), None, None, None)
         stair = (X > self.start[i][s4] - 0.35) & (X < self.top[i][s4] + 0.30)
+        on = torch.where(self.down[i][s4], X < self.top[i][s4] + 0.30, X > self.start[i][s4] - 0.30)
+        stair = stair & ~(on & (Y.abs() > self.half[i][s4]))  # the floor beside the platform is flat
         mult = 1 + 12 * (F.relu(0.24 - c) / 0.24).square() + 40 * (c < 0.03)
         gap = torch.hypot(X - self.goal[i, 0][s4], Y - self.goal[i, 1][s4])
         moves, times = self._times(self.limit(c, X, gap).reciprocal(), stair)
@@ -170,7 +189,7 @@ class Teacher:
         goal = reach & (gap < 0.19)
         ok = goal.flatten(1).any(1)
         # Closed route: hold a square stance facing the barrier, clear of the last step.
-        wait = reach & (c >= 0.30) & (H == 0) & ((X < self.start[i][s4] - 0.35) | (X > self.top[i][s4] + 0.12))
+        wait = reach & (c >= 0.30) & (H == 0) & ((X < self.start[i][s4] - 0.35) | (X > self.top[i][s4] + 0.12)) & ~(on & (Y.abs() > self.half[i][s4]))
         d = torch.where(wait, gap, 1e4).flatten(1).argmin(1)
         px, py = X.flatten(1).gather(1, d[:, None]), Y.flatten(1).gather(1, d[:, None])
         near = torch.hypot(X - px[..., None, None], Y - py[..., None, None]) < 0.09

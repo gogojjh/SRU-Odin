@@ -3,9 +3,12 @@
 Every scene has a mirrored partner. Fields beyond the usual case format are
 `mover(s)` (box index, velocity, start delay, travel) and `sensor` (fault).
 
-usage: ood_cases.py {1|2} SEED PAIRS OUT.json
+usage: ood_cases.py {1|2|3} SEED PAIRS OUT.json
 Suite 1 guided the second training round and is used for model selection with
 other seeds. Suite 2 was written before that round and is run once at the end.
+Suite 3 holds the narrow stair families of the Landing v4 round. Those are no
+longer unseen: training of that round covers narrow platforms and side approaches.
+`drift` is a scripted opening, see disturb.Drift.
 """
 
 import json
@@ -32,6 +35,8 @@ GROUPS2 = {
     "shortrange": "sensor", "patches": "sensor", "pitch": "sensor", "odomnoise": "sensor",
     "stairpillars": "stairs", "narrowstairs": "stairs",
 }
+
+GROUPS3 = {"narrowstairs": "stairs", "narrowoblique": "stairs"}
 
 
 def base(x: float, y: float, boxes: List, limit: int = 220, **kw) -> Dict:
@@ -291,6 +296,22 @@ def narrowstairs(u, rng):
     return c
 
 
+def narrowoblique(u, rng):
+    """Narrow stairs or slope of at least 0.3 m that the robot first walks past at an angle."""
+    k = int(rng.integers(2))
+    size, count, run = [(u(0.08, 0.13), int(rng.integers(4, 6)), u(0.28, 0.34)), (u(11, 18), 1, u(1.6, 2.0))][k]
+    start = u(1.7, 2.6)
+    x = start + (run if k else (count - 1) * run) + u(1.2, 2.2)
+    # Walls within the 8 m depth range (the platform ends at the far wall), or a large room where none is seen.
+    room = 14.0 if u(0, 1) < 0.5 else max(x + 0.8, u(5.0, 7.4))
+    t = profile(["stairs", "slope"][k], start, u(1.0, 1.35), size, count, run, finish=min(room + 0.2, 13.4))
+    c = base(x, 0.0, [], limit=250)
+    # Turn while walking, then straight on until 0.6 to 1.0 m before the first riser, 0.3 to 1.1 m off the axis.
+    straight = max(2, round((start - u(0.6, 1.0) - 0.5) / 0.1))
+    c.update(terrain=t, goal_z=t["height"], room=room, drift=[[0.5, 0.0, u(0.45, 0.6), 6], [0.6, 0.0, 0.0, straight]])
+    return c
+
+
 def mirror(c: Dict) -> Dict:
     m = dict(c, boxes=reflect(c["boxes"]), angle=-c["angle"], targets=[[c["targets"][0][0], -c["targets"][0][1]]], sign=-1)
     if "mover" in c:
@@ -298,6 +319,8 @@ def mirror(c: Dict) -> Dict:
         m["mover"] = dict(c["mover"], vel=[vx, -vy])
     if "movers" in c:
         m["movers"] = [dict(q, vel=[q["vel"][0], -q["vel"][1]]) for q in c["movers"]]
+    if "drift" in c:
+        m["drift"] = [[vx, -vy, -wz, k] for vx, vy, wz, k in c["drift"]]
     return m
 
 
@@ -315,6 +338,6 @@ def generate(seed: int, pairs: int, groups: Dict[str, str] = GROUPS) -> List[Dic
 
 
 if __name__ == "__main__":
-    suite = {"1": GROUPS, "2": GROUPS2}[sys.argv[1]]
+    suite = {"1": GROUPS, "2": GROUPS2, "3": GROUPS3}[sys.argv[1]]
     with open(sys.argv[4], "x") as f:
         json.dump(generate(int(sys.argv[2]), int(sys.argv[3]), suite), f)

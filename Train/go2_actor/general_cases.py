@@ -130,28 +130,45 @@ def rooms(rng) -> Dict:
     return c
 
 
+def lead_off(rng, start: float) -> List:
+    """Scripted opening (disturb.Drift): turn while walking, then straight on until 0.6 to 1.0 m before the first riser."""
+    u = rng.uniform
+    straight = max(2, round((start - u(0.6, 1.0) - 0.5) / 0.1))
+    return [[0.5, 0.0, u(0.45, 0.6), 6], [0.6, 0.0, 0.0, straight]]
+
+
 def platforms(rng) -> Dict:
     u = rng.uniform
     k = int(rng.integers(3))
     kind = ["step", "stairs", "slope"][k]
     size, count, run = [(u(0.07, 0.15), 1, 0.32), (u(0.07, 0.13), int(rng.integers(3, 6)), u(0.28, 0.34)), (u(7, 18), 1, u(1.1, 2.0))][k]
-    t = profile(kind, u(0.8, 2.4) if u(0, 1) < 0.6 else u(2.4, 6.5), u(1.5, 3.1), size, count, run, finish=13.4)
+    slim = u(0, 1) < 0.6  # usual indoor stair width
+    # Walls inside the 8 m depth range. With large rooms only, a narrow platform near walls was taken for a box.
+    near = u(0, 1) < (0.6 if slim else 0.35)
+    lead = u(0, 1) < (0.35 if slim else 0.12)  # approached from the side, see lead_off
+    start = u(1.7, 2.6) if lead else u(0.8, 2.4) if near or u(0, 1) < 0.6 else u(2.4, 6.5)
+    reach = start + (run if kind == "slope" else (count - 1) * run) + u(1.0, 3.6 if not near else 2.6)
+    room = max(reach + 0.8, u(4.5, 8.0)) if near else 14.0
+    t = profile(kind, start, u(0.95, 1.35) if slim else u(1.5, 3.1), size, count, run, finish=min(room + 0.2, 13.4))
     h, e, w = t["height"], t["top"], t["width"]
-    x = float(e + u(1.0, 3.6))
+    x = float(reach)
     y = u(-1, 1) * max(0.0, w / 2 - 0.55)
     boxes = []
-    for _ in range(int(rng.integers(0, 4))):
+    for _ in range(int(rng.integers(0, 4)) if not slim else int(u(0, 1) < 0.25)):
         if x - 0.4 > e + 0.75:
             bx, by, a, b = u(e + 0.75, x - 0.4), u(-w / 2, w / 2), u(0.08, 0.5), np.exp(u(math.log(0.1), math.log(1.4)))
             q = wall(bx, max(by - b / 2, -w / 2), bx + a, min(by + b / 2, w / 2), h + u(0.18, 1.3), h)
             if fits(*q, x, y):
                 boxes.append(q)
-    if t["start"] > 1.5 and u(0, 1) < 0.35:
+    foot = not lead and t["start"] > 1.5 and u(0, 1) < 0.35
+    if foot:
         s = u(0.1, 0.4)
         boxes.append(wall(u(0.75, t["start"] - 0.6), u(-0.6, 0.2), t["start"] - 0.45, u(0.25, 0.7), s + 0.3))
         boxes = [b for b in boxes if fits(*b, x, y)]
     c = scene(x, y, boxes)
-    c.update(terrain=t, goal_z=h, room=14.0)
+    c.update(terrain=t, goal_z=h, room=room)
+    if lead:
+        c.update(drift=lead_off(rng, start), limit=200)
     return c
 
 
@@ -176,9 +193,10 @@ def descents(rng) -> Dict:
     k = int(rng.integers(3))
     kind = ["step", "stairs", "slope"][k]
     size, count, run = [(u(0.07, 0.15), 1, 0.32), (u(0.07, 0.13), int(rng.integers(3, 6)), u(0.28, 0.34)), (u(7, 18), 1, u(1.1, 2.0))][k]
-    t = profile(kind, u(0.8, 4.5), u(1.5, 3.1), size, count, run, finish=13.4, down=True)
+    t = profile(kind, u(0.8, 4.5), u(0.95, 1.35) if u(0, 1) < 0.3 else u(1.5, 3.1), size, count, run, finish=13.4, down=True)
     e, w = t["top"], t["width"]
     x, y = e + u(1.0, 4.5), u(-1, 1) * w / 2
+    room = max(x + 0.8, u(4.5, 8.0)) if u(0, 1) < 0.4 else 14.0  # walls inside the depth range, as for platforms
     boxes = []
     for _ in range(int(rng.integers(0, 4))):
         bx, by, a, b = u(e + 0.75, max(x, e + 0.8)), u(-1.5, 1.5), u(0.08, 0.5), np.exp(u(math.log(0.1), math.log(1.4)))
@@ -186,7 +204,7 @@ def descents(rng) -> Dict:
         if fits(*q, x, y):
             boxes.append(q)
     c = scene(x, y, boxes)
-    c.update(terrain=t, goal_z=-t["height"], room=14.0)
+    c.update(terrain=t, goal_z=-t["height"], room=room)
     return c
 
 

@@ -29,7 +29,7 @@ policy_scale: [0.80, 0.27, 0.90]                 # [vx_max, vy_max, omega_max]
 # 转弯半径 R=vx/omega=0.80/0.90=0.89 m，比训练时的 1.5 m 小，转向相对偏快。
 # 真机若出现"转过头再反打"的画龙式左右摇摆，两条退路：把 omega 退回
 # 0.60（R=1.33），或者把 vx 退回 0.60（go2_bridge.yaml 的 max_vx 一起退）。
-policy_max_vx: {landing_v3: 1.5}                 # m/s，按权重单独放宽的前进上限
+policy_max_vx: {landing_v3: 1.5, landing_v4: 1.5}  # m/s，按权重单独放宽的前进上限
 # 只有在 1.5 m/s 下训练过的 Landing v3 用 1.5；切回别的权重自动回到 policy_scale 的 0.80
 # （Landing v2 直接放到 1.5 时，仿真碰撞约为 0.8 时的 3 倍）。
 # point_nav、LightNav、行人跟随读的是 policy_scale，仍按 0.80 算。还没上真机走过，第一次在空旷处试。

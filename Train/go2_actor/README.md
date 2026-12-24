@@ -187,3 +187,35 @@ choice, the result of every round, what did not help and where to continue.
 * With the limit lowered to 0.8 m/s it solves fewer scenes than Landing v2
   (352 against 396 of 508).
 * Hardware was not tested.
+
+## Landing v4: narrow stairs
+
+`nav_policy_landing_v4.onnx` has SHA-256
+`2f38c4a62e3b0414767bf1cd206f61070a323a4ea91e9e21d59596b1dec7d3b9`.
+It is optional (`SRU_GO2_POLICY=landing_v4`) and walks at up to 1.5 m/s.
+[DESIGN_LANDING_V4.md](DESIGN_LANDING_V4.md) (in Chinese) gives the cause of the
+narrow-stair failure, the changes, every round and what is still open.
+
+1. The planner now treats the floor beside a platform as free ground next to a
+   wall, so it can label the way back to the foot of the stairs. The route
+   cache moved to version 4 and reuses version 3 for scenes without terrain.
+2. `general_cases.py` puts 60% of the stairs at 0.95–1.35 m width, many of them
+   in rooms 4.5–8.0 m wide, and starts some runs with a forced drift to the
+   side of the platform (`Drift` in `disturb.py`). The drift steps are not trained on.
+3. Three rounds from Landing v3 used 18, 18 and 26 data sets
+   (4,500 steps, seeds 78–80, `--plan 0.3 --rate 0.8`).
+4. The released weights are `average.py` of Landing v3 and the third round. The
+   rule was fixed before the scores were read: both straight narrow-stair tests
+   at least 28/32, no scene type more than two scenes below Landing v3 (three
+   for types of 40 or more), then the most narrow stairs solved. One of ten
+   candidates passed.
+
+### Known limits of Landing v4
+
+* Corridor junctions 12/16 and zigzag corridors 8/16 in the final test, against
+  16/16 and 10/16 for Landing v3.
+* Narrow stairs from beside the platform: 25/32. The seven misses stopped or
+  ran out of time without contact.
+* People crossing at full speed and large holes in the depth image are as in
+  Landing v3.
+* Hardware was not tested.

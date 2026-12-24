@@ -15,6 +15,7 @@ POLICIES = (
     "nav_policy_landing.onnx",
     "nav_policy_landing_v2.onnx",
     "nav_policy_landing_v3.onnx",
+    "nav_policy_landing_v4.onnx",
 )
 
 

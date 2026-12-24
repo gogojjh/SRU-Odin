@@ -25,9 +25,9 @@
 ### Go2 deployment
 
 Go2 uses `nav_policy_landing_v3.onnx` by default in simulation and on hardware.
-It walks at up to 1.5 m/s. All other weights are limited to 0.8 m/s. Five more
-weights ship with it. All six share `vae_encoder.onnx`, the same
-inputs and outputs, and a 5 Hz control rate.
+It walks at up to 1.5 m/s, and so does the optional Landing v4. All other
+weights are limited to 0.8 m/s. Six more weights ship with the default. All
+seven share `vae_encoder.onnx`, the same inputs and outputs, and a 5 Hz control rate.
 
 #### Go2 policy weights
 
@@ -39,6 +39,7 @@ inputs and outputs, and a 5 Hz control rate.
 | **Landing** | `nav_policy_landing.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing` | Same network as Recovery, trained further in Isaac Sim with the locomotion policy in the loop |
 | **Landing v2** | `nav_policy_landing_v2.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v2` | Same network, continued from Recovery on 19 sets of random scenes. The memory is fine-tuned too |
 | **Landing v3** (default) | `nav_policy_landing_v3.onnx` (7.7 MB) | nothing to set | Same network, continued from Landing v2 at 1.5 m/s with long runs, walking down stairs and moving obstacles |
+| **Landing v4** | `nav_policy_landing_v4.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v4` | Equal-weight average of Landing v3 and one more round on narrow stairs in small rooms. 1.5 m/s |
 
 | Policy | Good at | Weak at |
 |---|---|---|
@@ -48,21 +49,25 @@ inputs and outputs, and a 5 Hz control rate.
 | **Landing** | Backs out of dead ends and detours. Recovers after contact. Passes most obstacles on landings | Stops in front of long walls and in cluttered layouts. Still touches some landing obstacles (8/60) |
 | **Landing v2** | Best choice at 0.8 m/s. Climbs narrow stairs and ramps (32/32) | Reverses back and forth in narrow corridors with a turn. Stands still when 20–40% of the depth image is missing in blocks |
 | **Landing v3** | Fastest and fewest contacts. Brakes before obstacles and the goal | Often walks around stairs and ramps 1.0–1.35 m wide with open sides and stops beside them (20/32 passed). People who cross in front at full speed. Large holes in the depth image |
+| **Landing v4** | Landing v3 plus narrow stairs and ramps: 30/32 straight on, 25/32 when it starts beside the platform, no contact or fall | Corridor junctions (12/16, Landing v3 16/16) and zigzag corridors (8/16, Landing v3 10/16). About 20% slower than Landing v3 on an indoor patrol. Crossing people and depth holes as Landing v3 |
 
-**Which one to use.** Landing v3 is the default. Switch to Landing v2 for routes with
-narrow stairs or ramps, or to walk at 0.8 m/s. Do not lower the speed limit of
+**Which one to use.** Landing v3 is the default. Switch to Landing v4 for routes with
+narrow stairs or ramps, and keep Landing v3 for routes with corridor junctions or
+zigzag corridors. Switch to Landing v2 to walk at 0.8 m/s. Do not lower the speed limit of
 Landing v3 instead: at 0.8 m/s it solved only 352/508 scenes. Use R65 or Original for comparison and rollback. None of the learned policies
 crouches. Low boxes are passed by walking around them. People who approach from
 the side are outside the camera view and are usually touched. **Walking on
-hardware is unverified for Recovery, Landing, Landing v2 and Landing v3.**
+hardware is unverified for Recovery, Landing, Landing v2, Landing v3 and Landing v4.**
 
 All weights except Original apply a capped 1.10× forward gain and a 0.85× yaw
 gain. `original_policy:=true` also restores the original gains. The
 [training pipeline](Train/go2_actor/README.md) describes all training stages.
 The [Landing v3 design notes](Train/go2_actor/DESIGN_LANDING_V3.md) (in Chinese)
-explain how the 1.5 m/s policy was trained.
+explain how the 1.5 m/s policy was trained, and the
+[Landing v4 design notes](Train/go2_actor/DESIGN_LANDING_V4.md) (in Chinese)
+how narrow stairs were added.
 The forward limit is `policy_scale` (0.80 m/s) in `Deployment/config/sru_nav.yaml`.
-`policy_max_vx` in the same file raises it to 1.5 m/s for Landing v3 only.
+`policy_max_vx` in the same file raises it to 1.5 m/s for Landing v3 and Landing v4 only.
 
 #### Landing v3 at 1.5 m/s in Isaac Sim
 
@@ -106,6 +111,53 @@ Contacts exclude the 40 scenes that start with a forced contact.
   not fully independent. The scenes themselves are new.
 * The robot reaches about 1.48 m/s only on open stretches of several metres.
   Jetson latency is unchanged: median 5.18 ms, p95 5.31 ms.
+
+#### Landing v4 on narrow stairs
+
+[![Go2 replay of Original, Landing v3 and Landing v4](./Img/go2_policy_landing_v4.jpg)](./Img/go2_policy_landing_v4.mp4?raw=true)
+
+[Download the 15-scene comparison (MP4)](./Img/go2_policy_landing_v4.mp4?raw=true)
+
+The clip list was fixed before the results were read: the first scene of each
+listed type.
+
+Landing v3 walked around narrow stairs because all stairs in its training data
+stood in halls whose walls were beyond the 8 m depth range, while boxes stood in
+small rooms. With the walls moved out of range and nothing else changed it
+climbed 18/18 instead of 7/18. Landing v4 adds stairs in small rooms and starts
+beside the platform.
+
+All scenes below were new to every policy and were run once, after the Landing v4
+weights were fixed. Narrow stairs are 1.0–1.35 m wide, at least 0.3 m high, with
+walls inside the depth range. The three earlier-ability tests are a third set
+that no earlier round had used, so the numbers differ from the table above.
+Landing v3 and Landing v4 ran at 1.5 m/s, Original and Landing v2 at 0.8 m/s.
+The reference planner knows every obstacle and is used only in training.
+
+| Final test, scenes solved | Original | Landing v2 | Landing v3 | Landing v4 | Reference planner |
+|---|---:|---:|---:|---:|---:|
+| Narrow stairs, straight on | 29/32 | 28/32 | 20/32 | **30/32** | 32/32 |
+| Narrow stairs, start beside the platform | 4/32 | 0/32 | 7/32 | **25/32** | 32/32 |
+| Contacts / falls on the 64 narrow-stair scenes | 4 / 3 | 3 / 3 | 6 / 0 | **0 / 0** | 0 / 0 |
+| In distribution, 16 scene types | 282/512 | 420/512 | 474/512 | **476/512** | 500/512 |
+| High speed, 8 types | 103/128 | **118/128** | **118/128** | **118/128** | 128/128 |
+| Out of distribution, 15 scene types | 133/240 | 187/240 | **204/240** | 201/240 | 238/240 |
+| Contacts, three earlier-ability tests | 333 | 116 | **51** | **51** | 1 |
+| Falls, three earlier-ability tests | 6 | 3 | 2 | **1** | 0 |
+| Corridor junction | 5/16 | 8/16 | **16/16** | 12/16 | 16/16 |
+| Zigzag corridor | 2/16 | **10/16** | **10/16** | 8/16 | 16/16 |
+| Moving people | 20/40 | 21/40 | 32/40 | **36/40** | 36/40 |
+
+* Landing v4 missed two of its own acceptance limits: 55/64 on narrow stairs
+  against a target of 58, and four scenes lost at corridor junctions against a
+  limit of two per type. All other types stayed within the limit.
+* Landing v4 is not a trained round. Three rounds each solved the narrow stairs
+  (32/32 in selection) and each got worse in corridors with a right-angle turn
+  and with oncoming people. The cause was not found. Averaging with Landing v3
+  kept most of both.
+* On a three-point patrol in the Go2 simulation Landing v4 reached all four
+  goals within 0.18 m in 100 s. Landing v3 took 81.5 s.
+* Jetson latency is unchanged: median 5.21 ms, p95 5.35 ms.
 
 #### Earlier comparison at 0.6 m/s
 

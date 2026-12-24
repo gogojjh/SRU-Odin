@@ -31,14 +31,14 @@ def policy(path, onnx_session):
 def episode(rig, movers, cases, ref, enc, act):
     import numpy as np
     import torch
-    from disturb import Faults
+    from disturb import Drift, Faults
     from hill_scene import HillScene
     from odin import body
     from locomotion_teacher import drive
     from sim import T, start
 
     n, steps = len(cases), max(c["limit"] for c in cases)
-    faults = Faults(cases)
+    faults, drift = Faults(cases), Drift(cases)
     sc = HillScene(cases, steps=steps + 1, profile="real")
     home = [b.clone() for b in sc.boxes]
     rig.sample = False
@@ -92,6 +92,7 @@ def episode(rig, movers, cases, ref, enc, act):
         state = torch.cat([vel, om, -R[:, 2], last, vec / dist, dist.log1p()], 1)
         raw, h, c = act(torch.cat([state, enc(seen).flatten(1)], 1), h, c, rel[:, :2], yaw, torch.cat([vel[:, :2], om[:, 2:]], 1))
         raw = torch.where((kick & ~hit & (t < 22))[:, None], shove, raw)  # imposed first contact
+        raw, _ = drift.apply(raw, t)  # scripted walk off the stair axis
         last, h, c = raw * live[:, None], h * live[:, None], c * live[:, None]
         cmd = (0.5 * cmd + 0.5 * sc.control(raw)) * live[:, None]
         rig.advance(faults.drive(cmd) * live[:, None])

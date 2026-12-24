@@ -164,3 +164,34 @@ class Faults:
         old = torch.zeros_like(cmd) if self.sent is None else self.sent
         self.sent = cmd
         return torch.where(self.late[:, None], old, cmd)
+
+
+class Drift:
+    """Scripted opening from case["drift"]: rows of (vx, vy, wz, steps) in m/s, rad/s and policy steps.
+
+    It walks the robot off the stair axis before the policy takes over, as when a
+    stair is approached from the side. Scenes without the field are untouched.
+    """
+
+    def __init__(self, cases: List[Dict]):
+        rows = [c.get("drift") or [] for c in cases]
+        steps = max(sum(int(r[3]) for r in q) for q in rows)
+        self.cmd = torch.zeros(steps, len(cases), 3, device="cuda")
+        self.on = torch.zeros(steps, len(cases), dtype=torch.bool, device="cuda")
+        for i, q in enumerate(rows):
+            t = 0
+            for vx, vy, wz, k in q:
+                self.cmd[t : t + int(k), i] = torch.tensor([vx, vy, wz], device="cuda")
+                self.on[t : t + int(k), i] = True
+                t += int(k)
+
+    def apply(self, raw: torch.Tensor, t: int):
+        """Replace the policy output while the opening lasts. Returns the output and who is led."""
+        if t >= len(self.on):
+            return raw, torch.zeros(len(raw), dtype=torch.bool, device=raw.device)
+        from locomotion_teacher import drive  # speed limit of the policy under test
+
+        v = self.cmd[t]
+        fwd = torch.where(v[:, :1] > 0, v[:, :1] / (1.1 * drive[0]), v[:, :1] / drive[0])
+        led = torch.cat([fwd, v[:, 1:2] / 0.27, v[:, 2:] / 0.765], 1).clamp(-0.95, 0.95).atanh()
+        return torch.where(self.on[t][:, None], led, raw), self.on[t]
