@@ -24,8 +24,8 @@
 
 ### Go2 deployment
 
-Go2 uses `nav_policy_landing_v3.onnx` by default in simulation and on hardware.
-It walks at up to 1.5 m/s, and so does the optional Landing v4. All other
+Go2 uses `nav_policy_landing_v4.onnx` by default in simulation and on hardware.
+It walks at up to 1.5 m/s, and so does Landing v3. All other
 weights are limited to 0.8 m/s. Six more weights ship with the default. All
 seven share `vae_encoder.onnx`, the same inputs and outputs, and a 5 Hz control rate.
 
@@ -38,8 +38,8 @@ seven share `vae_encoder.onnx`, the same inputs and outputs, and a 5 Hz control 
 | **Recovery** | `nav_policy_recovery.onnx` (7.7 MB) | `SRU_GO2_POLICY=recovery` | All three actor layers and a new depth branch. Encoder and memory stay frozen |
 | **Landing** | `nav_policy_landing.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing` | Same network as Recovery, trained further in Isaac Sim with the locomotion policy in the loop |
 | **Landing v2** | `nav_policy_landing_v2.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v2` | Same network, continued from Recovery on 19 sets of random scenes. The memory is fine-tuned too |
-| **Landing v3** (default) | `nav_policy_landing_v3.onnx` (7.7 MB) | nothing to set | Same network, continued from Landing v2 at 1.5 m/s with long runs, walking down stairs and moving obstacles |
-| **Landing v4** | `nav_policy_landing_v4.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v4` | Equal-weight average of Landing v3 and one more round on narrow stairs in small rooms. 1.5 m/s |
+| **Landing v3** | `nav_policy_landing_v3.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v3` | Same network, continued from Landing v2 at 1.5 m/s with long runs, walking down stairs and moving obstacles |
+| **Landing v4** (default) | `nav_policy_landing_v4.onnx` (7.7 MB) | nothing to set | Equal-weight average of Landing v3 and one more round on narrow stairs in small rooms. 1.5 m/s |
 
 | Policy | Good at | Weak at |
 |---|---|---|
@@ -51,9 +51,9 @@ seven share `vae_encoder.onnx`, the same inputs and outputs, and a 5 Hz control 
 | **Landing v3** | Fastest and fewest contacts. Brakes before obstacles and the goal | Often walks around stairs and ramps 1.0–1.35 m wide with open sides and stops beside them (20/32 passed). People who cross in front at full speed. Large holes in the depth image |
 | **Landing v4** | Landing v3 plus narrow stairs and ramps: 30/32 straight on, 25/32 when it starts beside the platform, no contact or fall | Corridor junctions (12/16, Landing v3 16/16) and zigzag corridors (8/16, Landing v3 10/16). About 20% slower than Landing v3 on an indoor patrol. Crossing people and depth holes as Landing v3 |
 
-**Which one to use.** Landing v3 is the default. Switch to Landing v4 for routes with
-narrow stairs or ramps, and keep Landing v3 for routes with corridor junctions or
-zigzag corridors. Switch to Landing v2 to walk at 0.8 m/s. Do not lower the speed limit of
+**Which one to use.** Landing v4 is the default. Switch to Landing v3 for routes with
+many corridor junctions or zigzag corridors and no narrow stairs or ramps.
+Switch to Landing v2 to walk at 0.8 m/s. Do not lower the speed limit of
 Landing v3 instead: at 0.8 m/s it solved only 352/508 scenes. Use R65 or Original for comparison and rollback. None of the learned policies
 crouches. Low boxes are passed by walking around them. People who approach from
 the side are outside the camera view and are usually touched. **Walking on

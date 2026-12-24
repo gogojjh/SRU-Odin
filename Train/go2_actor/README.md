@@ -192,7 +192,8 @@ choice, the result of every round, what did not help and where to continue.
 
 `nav_policy_landing_v4.onnx` has SHA-256
 `2f38c4a62e3b0414767bf1cd206f61070a323a4ea91e9e21d59596b1dec7d3b9`.
-It is optional (`SRU_GO2_POLICY=landing_v4`) and walks at up to 1.5 m/s.
+It is the Go2 default and walks at up to 1.5 m/s. `SRU_GO2_POLICY=landing_v3`
+selects the previous default.
 [DESIGN_LANDING_V4.md](DESIGN_LANDING_V4.md) (in Chinese) gives the cause of the
 narrow-stair failure, the changes, every round and what is still open.
 

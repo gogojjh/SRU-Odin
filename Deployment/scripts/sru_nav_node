@@ -39,10 +39,10 @@ def main():
         raise ValueError('~original_policy must be a boolean')
     if original_policy and pol_param:
         raise ValueError('Clear ~policy_model_path before selecting the original policy')
-    variant = rospy.get_param('~go2_policy', 'landing_v3')
+    variant = rospy.get_param('~go2_policy', 'landing_v4')
     policies = {
-        'landing_v3': 'nav_policy_landing_v3.onnx',
         'landing_v4': 'nav_policy_landing_v4.onnx',
+        'landing_v3': 'nav_policy_landing_v3.onnx',
         'landing_v2': 'nav_policy_landing_v2.onnx',
         'recovery': 'nav_policy_recovery.onnx',
         'steady980': 'nav_policy_recovery.onnx',  # Legacy experiment tag.
@@ -54,7 +54,7 @@ def main():
     elif variant in policies:
         policy_name = policies[variant]
     else:
-        raise ValueError('~go2_policy must be landing_v3, landing_v4, landing_v2, landing, recovery or r65')
+        raise ValueError('~go2_policy must be landing_v4, landing_v3, landing_v2, landing, recovery or r65')
     try:
         vae_model_path = _resolve_model_path(vae_param, 'vae_encoder.onnx')
         policy_model_path = _resolve_model_path(pol_param, policy_name)
