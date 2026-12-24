@@ -22,7 +22,7 @@ import student
 from continue_recovery import BUCKETS, SHARE, act_loss, corrupt
 from disturb import Walkers, static_walls
 from frozen import Actor, Encoder
-from locomotion_teacher import AXES, GRID, SCALE, Teacher, to_raw
+from locomotion_teacher import AXES, GRID, SCALE, VX, Teacher, to_raw
 from sim import D
 from student import Student, configure, root
 
@@ -37,7 +37,7 @@ def route_cost(raw: torch.Tensor, table: torch.Tensor, scale: torch.Tensor) -> t
     the obstacle between them, and it weighs contacts above small speed errors.
     """
     u = raw.tanh()
-    v = torch.stack([torch.where(u[:, 0] > 0, u[:, 0] * SCALE[0], u[:, 0] * 0.60) / scale.clamp_min(0.3), u[:, 1] * SCALE[1], u[:, 2] * SCALE[2]], 1)
+    v = torch.stack([torch.where(u[:, 0] > 0, u[:, 0] * SCALE[0] / scale.clamp_min(0.2), u[:, 0] * VX), u[:, 1] * SCALE[1], u[:, 2] * SCALE[2]], 1)
     grid = table.view(-1, *(len(a) for a in AXES))
     low, frac = [], []
     for k, a in enumerate(AXES):
@@ -138,7 +138,7 @@ def load(folder: Path) -> Dict[str, torch.Tensor]:
     proof = json.loads((folder / "fast.json").read_text())
     valid = torch.tensor([(p["arrived"] and not p["fall"] and (not p["hit"] or c["family"] == "contact")) or (not p["open"] and not p["hit"] and not p["fall"]) for p, c in zip(proof, cases)], device=D)
     kind = torch.tensor([BUCKETS.index(c["family"] if c["family"] in SHARE else "platforms" if c.get("terrain") else "flat") for c in cases], device=D)
-    easy = torch.tensor([c["family"] in ("open", "turn", "passage", "stairs") for c in cases], device=D)
+    easy = torch.tensor([c["family"] in () for c in cases], device=D)
     # Mirror pairs stay on one side of the split.
     group = torch.tensor([int(hashlib.sha256(f"{folder.name}{c['family']}{c['pair']}".encode()).hexdigest(), 16) % 100 for c in cases], device=D)
     teacher, walkers = Teacher(static_walls(cases), **GRID), Walkers(cases)

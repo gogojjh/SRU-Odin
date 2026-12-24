@@ -23,7 +23,7 @@ from student import Student, configure, dump, features, root
 
 REPLAY = {0: 200, 1: 240, 2: 240, 4: 30}  # motion, avoidance, ascent, recovery
 # Scene bucket -> rows per batch. "near" repeats states close to platform obstacles.
-SHARE = {"landing": 180, "deadend": 60, "contact": 80, "flat": 100, "near": 90, "blocks": 210, "rooms": 110, "platforms": 80, "walkers": 60}
+SHARE = {"landing": 180, "deadend": 60, "contact": 80, "flat": 100, "near": 90, "blocks": 210, "rooms": 110, "platforms": 80, "walkers": 170, "halls": 200, "descents": 70}
 BUCKETS = list(SHARE)
 
 

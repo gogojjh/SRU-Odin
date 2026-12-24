@@ -78,7 +78,7 @@ def episode(rig, cases, teacher, net, enc, core, speed, beta, seed, sigma=0.0, l
         raw = torch.where(use[:, None], label, mu + sigma * torch.randn_like(mu))
         pushing = kick & ~hit & (t < 22)
         push = torch.zeros_like(raw)
-        push[:, 0] = 0.65
+        push[:, 0] = to_raw(T([[0.38, 0.0, 0.0]]))[0, 0]
         raw = torch.where(pushing[:, None], push, raw)
         at = [q[:, None] for q in (p[:, 0] - p0[:, 0], p[:, 1] - p0[:, 1], yaw)]
         clear = teacher.clearance(torch.arange(n, device="cuda"), *at).minimum(teacher.moving(*at, 0.0))[:, 0]

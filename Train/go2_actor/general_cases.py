@@ -2,7 +2,7 @@
 
 One generator covers arbitrary boxes, walls, rooms and platforms instead of a list
 of named layouts, so no evaluation family is reproduced on purpose.
-usage: general_cases.py SEED OUT.json blocks=N rooms=N platforms=N walkers=N [old=N]
+usage: general_cases.py SEED OUT.json blocks=N rooms=N platforms=N walkers=N halls=N descents=N [old=N]
 Counts are mirror pairs. `old` adds the first-round families.
 """
 
@@ -17,7 +17,7 @@ from scipy import ndimage
 from landscape import profile, wall
 from ood_cases import mirror
 
-CELL, X0, Y0, NX, NY = 0.05, -3.6, -4.6, 226, 185
+CELL, X0, Y0, NX, NY = 0.05, -3.6, -4.6, 346, 185
 GX, GY = np.meshgrid(X0 + CELL * np.arange(NX), Y0 + CELL * np.arange(NY), indexing="ij")
 
 
@@ -32,7 +32,9 @@ def free(c: Dict, margin: float) -> np.ndarray:
         if lo[2] < 0.8 or c.get("terrain"):
             ok &= np.hypot(GX - GX.clip(lo[0], hi[0]), GY - GY.clip(lo[1], hi[1])) > margin
     if c.get("terrain"):
-        ok &= ~((GX > c["terrain"]["start"] - 0.3) & (np.abs(GY) > c["terrain"]["width"] / 2 - margin - 0.02))
+        t = c["terrain"]
+        on = GX < t["top"] + 0.3 if t.get("down") else GX > t["start"] - 0.3
+        ok &= ~(on & (np.abs(GY) > t["width"] / 2 - margin - 0.02))
     return ok
 
 
@@ -65,7 +67,7 @@ def goal(rng) -> tuple:
     return float(np.clip(d * math.cos(a), -3.0, 6.9)), float(np.clip(d * math.sin(a), -3.7, 3.7))
 
 
-def block(rng, x: float, y: float, reach: float = 3.2) -> List:
+def block(rng, x: float, y: float, reach: float = 3.2, far: float = 7.6) -> List:
     u = rng.uniform
     a, b = np.exp(u(math.log(0.06), math.log(reach))), np.exp(u(math.log(0.06), math.log(0.6)))
     w, h = (a, b) if u(0, 1) < 0.5 else (b, a)
@@ -82,16 +84,16 @@ def block(rng, x: float, y: float, reach: float = 3.2) -> List:
     elif k < 0.13:
         under = u(0.92, 1.3)
         top = under + u(0.1, 0.8)
-    lo = [float(np.clip(cx - w / 2, -3.5, 7.5)), float(np.clip(cy - h / 2, -4.5, 4.5))]
-    hi = [float(np.clip(cx + w / 2, lo[0] + 0.05, 7.6)), float(np.clip(cy + h / 2, lo[1] + 0.05, 4.6))]
+    lo = [float(np.clip(cx - w / 2, -3.5, far - 0.1)), float(np.clip(cy - h / 2, -4.5, 4.5))]
+    hi = [float(np.clip(cx + w / 2, lo[0] + 0.05, far)), float(np.clip(cy + h / 2, lo[1] + 0.05, 4.6))]
     return wall(*lo, *hi, float(top), float(under))
 
 
-def fill(rng, x: float, y: float, count: int, boxes: List) -> List:
+def fill(rng, x: float, y: float, count: int, boxes: List, **kw) -> List:
     for _ in range(200):
         if count <= 0:
             break
-        b = block(rng, x, y)
+        b = block(rng, x, y, **kw)
         if fits(*b, x, y):
             boxes.append(b)
             count -= 1
@@ -133,9 +135,9 @@ def platforms(rng) -> Dict:
     k = int(rng.integers(3))
     kind = ["step", "stairs", "slope"][k]
     size, count, run = [(u(0.07, 0.15), 1, 0.32), (u(0.07, 0.13), int(rng.integers(3, 6)), u(0.28, 0.34)), (u(7, 18), 1, u(1.1, 2.0))][k]
-    t = profile(kind, u(0.8, 2.4), u(1.5, 3.1), size, count, run, finish=7.6)
+    t = profile(kind, u(0.8, 2.4) if u(0, 1) < 0.6 else u(2.4, 6.5), u(1.5, 3.1), size, count, run, finish=13.4)
     h, e, w = t["height"], t["top"], t["width"]
-    x = float(np.clip(e + u(1.0, 3.6), 0, 6.9))
+    x = float(e + u(1.0, 3.6))
     y = u(-1, 1) * max(0.0, w / 2 - 0.55)
     boxes = []
     for _ in range(int(rng.integers(0, 4))):
@@ -149,7 +151,42 @@ def platforms(rng) -> Dict:
         boxes.append(wall(u(0.75, t["start"] - 0.6), u(-0.6, 0.2), t["start"] - 0.45, u(0.25, 0.7), s + 0.3))
         boxes = [b for b in boxes if fits(*b, x, y)]
     c = scene(x, y, boxes)
-    c.update(terrain=t, goal_z=h)
+    c.update(terrain=t, goal_z=h, room=14.0)
+    return c
+
+
+def halls(rng) -> Dict:
+    """Runs of 6 to 12.8 m: almost open, along a corridor, or through loose boxes."""
+    u, mode = rng.uniform, int(rng.integers(3))
+    x, y = u(6.0, 12.8), float(np.clip(rng.normal(0, 1.2), -3.5, 3.5))
+    boxes, count = [], [int(rng.integers(0, 4)), int(rng.integers(0, 4)), int(rng.integers(3, 15))][mode]
+    if mode == 1:
+        left, right = u(0.45, 1.8), -u(0.45, 1.8)
+        y = u(right + 0.4, left - 0.4) if left - right > 0.85 else (left + right) / 2
+        a, b = u(-1.5, 1.5), u(5.0, 13.2)
+        boxes = [wall(a, left, b, left + 0.12, 1.5), wall(a, right - 0.12, b, right, 1.5)]
+    c = scene(x, y, fill(rng, x, y, count, boxes, far=13.4, reach=2.2), limit=200)
+    c.update(room=14.0, clear=mode == 0, ok=all(fits(*b, x, y) for b in boxes))
+    return c
+
+
+def descents(rng) -> Dict:
+    """Start on a platform and walk down steps or a slope."""
+    u = rng.uniform
+    k = int(rng.integers(3))
+    kind = ["step", "stairs", "slope"][k]
+    size, count, run = [(u(0.07, 0.15), 1, 0.32), (u(0.07, 0.13), int(rng.integers(3, 6)), u(0.28, 0.34)), (u(7, 18), 1, u(1.1, 2.0))][k]
+    t = profile(kind, u(0.8, 4.5), u(1.5, 3.1), size, count, run, finish=13.4, down=True)
+    e, w = t["top"], t["width"]
+    x, y = e + u(1.0, 4.5), u(-1, 1) * w / 2
+    boxes = []
+    for _ in range(int(rng.integers(0, 4))):
+        bx, by, a, b = u(e + 0.75, max(x, e + 0.8)), u(-1.5, 1.5), u(0.08, 0.5), np.exp(u(math.log(0.1), math.log(1.4)))
+        q = wall(bx, by - b / 2, bx + a, by + b / 2, u(0.18, 1.3))
+        if fits(*q, x, y):
+            boxes.append(q)
+    c = scene(x, y, boxes)
+    c.update(terrain=t, goal_z=-t["height"], room=14.0)
     return c
 
 
@@ -157,17 +194,20 @@ def walkers(rng) -> Dict:
     """One or two boxes moving in random directions through the likely route."""
     u = rng.uniform
     x, y = goal(rng)
-    boxes = fill(rng, x, y, int(rng.integers(0, 4)), [])
+    far = u(0, 1) < 0.65  # long enough to meet the obstacle at full speed
+    if far:
+        x, y = u(5.0, 12.5), float(np.clip(rng.normal(0, 1.0), -3.0, 3.0))
+    boxes = fill(rng, x, y, int(rng.integers(0, 4)), [], far=13.4 if far else 7.6)
     movers = []
     for _ in range(int(rng.integers(1, 3))):
-        s, v, a, f = u(0.25, 0.5), u(0.2, 0.7), u(-math.pi, math.pi), u(0.3, 1.0)
+        s, v, a, f = u(0.25, 0.55), u(0.2, 1.0), u(-math.pi, math.pi), u(0.3, 1.0)
         mx, my = x * f + rng.normal(0, 0.2), y * f + rng.normal(0, 0.2)
         back = u(1.0, 2.6)
         px, py = mx - back * math.cos(a), my - back * math.sin(a)
         b = wall(px - s / 2, py - s / 2, px + s / 2, py + s / 2, 1.7)
-        if math.hypot(px, py) < 1.1 or abs(py) > 5.5 or not -4.5 < px < 7.4:
+        if math.hypot(px, py) < 1.1 or abs(py) > 5.5 or not -4.5 < px < (13.0 if far else 7.4):
             continue
-        late = max(0.0, math.hypot(mx, my) / 0.45 + u(-1.5, 1.5) - back / v)
+        late = max(0.0, math.hypot(mx, my) / (u(0.6, 1.4) if far else u(0.45, 1.0)) + u(-1.5, 1.5) - back / v)
         far = back + u(0.0, 3.0)
         rest = px + far * math.cos(a), py + far * math.sin(a)
         if math.hypot(rest[0] - x, rest[1] - y) < 0.9 or math.hypot(*rest) < 0.9:
@@ -175,7 +215,7 @@ def walkers(rng) -> Dict:
         movers.append(dict(box=len(boxes), vel=[v * math.cos(a), v * math.sin(a)], delay=late, travel=far))
         boxes.append(b)
     c = scene(x, y, boxes)
-    c.update(movers=movers, ok=bool(movers))
+    c.update(movers=movers, ok=bool(movers), room=14.0 if far else 7.4)
     return c
 
 
@@ -185,7 +225,7 @@ def fault(rng) -> Dict:
     return dict(kind="mix", rate=u(0, 0.6) if u(0, 1) < 0.6 else 0.0, first=int(rng.integers(2, 20)), every=int(rng.integers(10, 30)), length=int(rng.integers(1, 6)) if dark else 0, late=u(0, 1) < 0.35)
 
 
-MAKERS = dict(blocks=blocks, rooms=rooms, platforms=platforms, walkers=walkers)
+MAKERS = dict(blocks=blocks, rooms=rooms, platforms=platforms, walkers=walkers, halls=halls, descents=descents)
 
 
 def generate(seed: int, counts: Dict[str, int]) -> List[Dict]:
@@ -198,10 +238,10 @@ def generate(seed: int, counts: Dict[str, int]) -> List[Dict]:
             if not c.pop("ok", True) or not passable(solid):
                 continue
             # Mostly keep scenes where walking straight at the goal would fail.
-            if name in ("blocks", "rooms") and not blocked(solid) and rng.uniform() > 0.12:
+            if (name in ("blocks", "rooms") or (name == "halls" and not c.pop("clear"))) and not blocked(solid) and rng.uniform() > 0.12:
                 continue
             c.update(family=name, kind=name, pair=kept, seed=int(rng.integers(1 << 30)), sign=1)
-            if name in ("blocks", "rooms") and kept % 10 < 3:
+            if name in ("blocks", "rooms", "halls") and kept % 10 < 3:
                 c["sensor"] = fault(rng)
             rows += [c, mirror(c)]
             kept += 1

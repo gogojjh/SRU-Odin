@@ -114,7 +114,7 @@ fi
 if [ "$NODE_ONLY" -eq 1 ]; then
   exec rosrun sru_nav_go2_ros1 sru_nav_node \
        __ns:= \
-       _go2_policy:="${SRU_GO2_POLICY:-landing_v2}" _original_policy:="$ORIGINAL_POLICY" _vae_model_path:="" _policy_model_path:=""
+       _go2_policy:="${SRU_GO2_POLICY:-landing_v3}" _original_policy:="$ORIGINAL_POLICY" _vae_model_path:="" _policy_model_path:=""
 else
   # shellcheck disable=SC2086
   exec roslaunch sru_nav_go2_ros1 sru_nav_go2.launch original_policy:="$ORIGINAL_POLICY" $EXTRA_ARGS

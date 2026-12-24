@@ -146,3 +146,40 @@ weights were fixed before the first run on the final scenes.
 * It falls short of Landing in the matched tests with missing or delayed depth
   (22/28 against 28/28) and on open ground (2.41° against 0.75° heading error).
 * Obstacles that approach from the side are not visible and are usually touched.
+
+## Landing v3: 1.5 m/s
+
+`nav_policy_landing_v3.onnx` has SHA-256
+`db307b7f6adcc496985257b889acd0464667cdde66301810e9b6a71bf68ec6c6`.
+The network interface and latency do not change. The deployed forward command
+is `min(1.10 * 1.5 * tanh(raw), 1.5)`.
+
+| File | Purpose |
+|---|---|
+| `speed_probe.py` | measures how fast the locomotion policy walks, stops and climbs |
+| `fast_ood.py` | eight high-speed scene types that are not used in training |
+| `general_cases.py` | adds long halls, walking down stairs and moving obstacles met at full speed |
+
+1. `speed_probe.py` showed that the frozen locomotion policy reaches 1.50 m/s on
+   flat ground, stops within about 0.3 m on a straight line, and climbs
+   10–13 cm stairs at 1.5 m/s without falling.
+2. The planner that writes the labels now limits speed by clearance, stairs and
+   goal distance. It prefers 0.10 m extra clearance to walls and 0.40 m to the
+   predicted path of moving obstacles.
+3. Seven rounds of collect, relabel and train start from Landing v2. The last
+   round ran 4,500 steps with seed 77 on 18 data sets
+   (`--plan 0.3 --rate 0.8`). The old slow-speed anchor to Recovery is removed.
+4. Selection used 540 scenes. Averaging the last two or three rounds was not
+   better (474 and 473 against 478 solved).
+
+### Known limits of Landing v3
+
+* Stairs and ramps 1.0–1.35 m wide with open sides: 20/32 over two tests, against
+  32/32 for Landing v2. The robot often walks around them and stops at the
+  side. The narrowest training platform was 1.34 m.
+* People crossing in front at full speed: 14/16 in the final test and 6/16 in
+  an earlier one.
+* It stands still when 20–40% of the depth image is missing in blocks (0/16).
+* With the limit lowered to 0.8 m/s it solves fewer scenes than Landing v2
+  (352 against 396 of 508).
+* Hardware was not tested.

@@ -24,8 +24,9 @@
 
 ### Go2 deployment
 
-Go2 uses `nav_policy_landing_v2.onnx` by default in simulation and on hardware.
-Four more weights ship with it. All five share `vae_encoder.onnx`, the same
+Go2 uses `nav_policy_landing_v3.onnx` by default in simulation and on hardware.
+It walks at up to 1.5 m/s. All other weights are limited to 0.8 m/s. Five more
+weights ship with it. All six share `vae_encoder.onnx`, the same
 inputs and outputs, and a 5 Hz control rate.
 
 #### Go2 policy weights
@@ -36,7 +37,8 @@ inputs and outputs, and a 5 Hz control rate.
 | **R65** | `nav_policy_r65.onnx` (21.6 MB) | `SRU_GO2_POLICY=r65` | Original kept inside, plus a network that conditionally corrects its actions |
 | **Recovery** | `nav_policy_recovery.onnx` (7.7 MB) | `SRU_GO2_POLICY=recovery` | All three actor layers and a new depth branch. Encoder and memory stay frozen |
 | **Landing** | `nav_policy_landing.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing` | Same network as Recovery, trained further in Isaac Sim with the locomotion policy in the loop |
-| **Landing v2** (default) | `nav_policy_landing_v2.onnx` (7.7 MB) | nothing to set | Same network, continued from Recovery on 19 sets of random scenes. The memory is fine-tuned too |
+| **Landing v2** | `nav_policy_landing_v2.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v2` | Same network, continued from Recovery on 19 sets of random scenes. The memory is fine-tuned too |
+| **Landing v3** (default) | `nav_policy_landing_v3.onnx` (7.7 MB) | nothing to set | Same network, continued from Landing v2 at 1.5 m/s with long runs, walking down stairs and moving obstacles |
 
 | Policy | Good at | Weak at |
 |---|---|---|
@@ -44,20 +46,66 @@ inputs and outputs, and a 5 Hz control rate.
 | **R65** | Straightest walking. Climbs all clear stairs. No contact on blocked landings | Poor avoidance of low boxes. Waits below the stairs when the landing is blocked. About 3× the inference time |
 | **Recovery** | Reliable avoidance on flat ground. Fair recovery after contact | Stays in dead ends or touches their walls. Rarely passes an obstacle on a landing |
 | **Landing** | Backs out of dead ends and detours. Recovers after contact. Passes most obstacles on landings | Stops in front of long walls and in cluttered layouts. Still touches some landing obstacles (8/60) |
-| **Landing v2** | Best in random clutter, around long walls and tables, and on landings (4/60 contacts) | Reverses back and forth in narrow corridors with a turn. Stands still when 20–40% of the depth image is missing in blocks |
+| **Landing v2** | Best choice at 0.8 m/s. Climbs narrow stairs and ramps (32/32) | Reverses back and forth in narrow corridors with a turn. Stands still when 20–40% of the depth image is missing in blocks |
+| **Landing v3** | Fastest and fewest contacts. Brakes before obstacles and the goal | Often walks around stairs and ramps 1.0–1.35 m wide with open sides and stops beside them (20/32 passed). People who cross in front at full speed. Large holes in the depth image |
 
-**Which one to use.** Landing v2 is the default. Switch to Landing or Recovery
-when a route has narrow corridors with junctions or right-angle corners. Use
-R65 or Original for comparison and rollback. None of the learned policies
+**Which one to use.** Landing v3 is the default. Switch to Landing v2 for routes with
+narrow stairs or ramps, or to walk at 0.8 m/s. Do not lower the speed limit of
+Landing v3 instead: at 0.8 m/s it solved only 352/508 scenes. Use R65 or Original for comparison and rollback. None of the learned policies
 crouches. Low boxes are passed by walking around them. People who approach from
 the side are outside the camera view and are usually touched. **Walking on
-hardware is unverified for Recovery, Landing and Landing v2.**
+hardware is unverified for Recovery, Landing, Landing v2 and Landing v3.**
 
 All weights except Original apply a capped 1.10× forward gain and a 0.85× yaw
 gain. `original_policy:=true` also restores the original gains. The
 [training pipeline](Train/go2_actor/README.md) describes all training stages.
+The forward limit is `policy_scale` (0.80 m/s) in `Deployment/config/sru_nav.yaml`.
+`policy_max_vx` in the same file raises it to 1.5 m/s for Landing v3 only.
 
-#### Comparison in Isaac Sim
+#### Landing v3 at 1.5 m/s in Isaac Sim
+
+[![Go2 replay of Original, Recovery and Landing v3](./Img/go2_policy_landing_v3.gif)](./Img/go2_policy_landing_v3.mp4?raw=true)
+
+[Download the 18-scene comparison (MP4)](./Img/go2_policy_landing_v3.mp4?raw=true)
+
+The video replays recorded joint motion at 1.5× speed. It shows the first scene
+of every listed type, not a selection of good runs.
+
+These scenes were new to all policies and were run once, after the Landing v3
+weights were fixed. Landing v3 ran at 1.5 m/s, all others at 0.8 m/s.
+
+| Final test, scenes solved | Original | R65 | Recovery | Landing | Landing v2 | Landing v3 |
+|---|---:|---:|---:|---:|---:|---:|
+| In distribution, 16 scene types | 260/508 | 271/508 | 268/508 | 355/508 | 396/508 | **462/508** |
+| High speed, 8 types not used in training | 109/128 | 111/128 | 93/128 | 100/128 | 117/128 | **126/128** |
+| Out of distribution, 15 scene types | 141/240 | 126/240 | 141/240 | 158/240 | 183/240 | **193/240** |
+| Contacts, all three tests | 337 | 233 | 288 | 181 | 133 | **51** |
+| Falls, all three tests | 4 | 10 | 6 | 4 | 4 | **1** |
+| Mean speed, high-speed test (m/s) | 0.74 | 0.74 | 0.51 | 0.58 | 0.69 | **0.95** |
+
+Contacts exclude the 40 scenes that start with a forced contact.
+
+| Selected scene types | Original | R65 | Recovery | Landing | Landing v2 | Landing v3 |
+|---|---:|---:|---:|---:|---:|---:|
+| Random obstacles | 21/60 | 19/60 | 19/60 | 27/60 | 38/60 | **51/60** |
+| Long halls | 53/80 | 49/80 | 41/80 | 44/80 | 61/80 | **77/80** |
+| Walking down stairs | 31/40 | 28/40 | 18/40 | 26/40 | 31/40 | **36/40** |
+| Corridor junction | 5/16 | 5/16 | 10/16 | 12/16 | 6/16 | **13/16** |
+| Two moving people | 7/16 | 6/16 | 2/16 | 3/16 | 4/16 | **16/16** |
+| Person crossing in front | 12/16 | 12/16 | **16/16** | **16/16** | **16/16** | 14/16 |
+| Pocket of walls | 10/16 | 12/16 | 0/16 | 3/16 | **16/16** | 12/16 |
+| Narrow stairs and ramps, 1.0–1.35 m | 15/16 | **16/16** | **16/16** | **16/16** | **16/16** | 5/16 |
+| 20–40% of the depth image missing in blocks | **10/16** | 8/16 | 1/16 | 0/16 | 1/16 | 0/16 |
+
+* An earlier set of 16 crossing scenes was harder: Landing v3 solved 6/16 there.
+  Treat crossing people as unsolved at 1.5 m/s.
+* An earlier version of these tests exposed the crossing weakness, and more
+  moving-obstacle scenes were added to training. The test types are therefore
+  not fully independent. The scenes themselves are new.
+* The robot reaches about 1.48 m/s only on open stretches of several metres.
+  Jetson latency is unchanged: median 5.18 ms, p95 5.31 ms.
+
+#### Earlier comparison at 0.6 m/s
 
 [![Go2 replay of Original, Recovery and Landing v2 on a blocked landing, a pocket and a corridor junction](./Img/go2_policy_landing_v2.gif)](./Img/go2_policy_landing_v2.mp4?raw=true)
 

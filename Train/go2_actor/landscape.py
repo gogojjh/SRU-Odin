@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 
-def profile(kind, start, width, size, count=1, run=0.31, finish=6.9, **_):
+def profile(kind, start, width, size, count=1, run=0.31, finish=6.9, down=False, **_):
     assert kind in ("step", "stairs", "slope")
     if kind == "slope":
         length = float(run)
@@ -17,9 +17,10 @@ def profile(kind, start, width, size, count=1, run=0.31, finish=6.9, **_):
         theta = 0.0
         end = start + (count - 1) * run
         height = size * count
-    assert finish - end > 1.0 and finish < 7.9
+    assert finish - end > 1.0 and finish < 13.6
     return {
         "kind": kind,
+        "down": down,
         "start": start,
         "width": width,
         "size": size,
@@ -35,6 +36,21 @@ def profile(kind, start, width, size, count=1, run=0.31, finish=6.9, **_):
 def parts(t):
     """Each solid is center, full dimensions and right-handed pitch around Y."""
     s, w, h, e, f = t["start"], t["width"], t["height"], t["top"], t["finish"]
+    if t.get("down"):
+        # The robot starts on the platform and walks down to the floor at `top`.
+        yield ([(s - 3.9) / 2.0, 0.0, h * 0.5], [s + 3.9, w, h], 0.0)
+        if t["kind"] == "slope":
+            a, thick = t["theta"], 0.12
+            yield (
+                [(s + e - thick * math.sin(a)) / 2, 0.0, (h - thick * math.cos(a)) / 2],
+                [(e - s) / math.cos(a), w, thick],
+                a,
+            )
+        else:
+            for j in range(t["count"] - 1):
+                z = (t["count"] - 1 - j) * t["size"]
+                yield ([s + (j + 0.5) * t["run"], 0.0, z * 0.5], [t["run"], w, z], 0.0)
+        return
     if t["kind"] == "slope":
         a = t["theta"]
         thick = 0.12

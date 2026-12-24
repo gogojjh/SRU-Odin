@@ -1,13 +1,14 @@
 """Closed-loop evaluation of ONNX policies on out-of-distribution layouts.
 
-usage: ood_eval.py OUT CASES.json NAME=MODEL.onnx [NAME=MODEL.onnx ...] [planner]
+usage: ood_eval.py OUT CASES.json NAME[@VX]=MODEL.onnx [...] [planner]
+VX is the forward speed limit of the command calibration, default 1.5 m/s.
 Every policy sees identical scenes, sensor faults and moving obstacles, and the
 same Go2 command gains. `planner` runs the privileged route planner as a reference.
 Write the scene file with ood_cases.py.
 """
 
-import importlib.util
 import json
+import math
 import os
 import sys
 import time
@@ -28,10 +29,12 @@ def policy(path, onnx_session):
 
 
 def episode(rig, movers, cases, ref, enc, act):
+    import numpy as np
     import torch
     from disturb import Faults
     from hill_scene import HillScene
     from odin import body
+    from locomotion_teacher import drive
     from sim import T, start
 
     n, steps = len(cases), max(c["limit"] for c in cases)
@@ -47,9 +50,9 @@ def episode(rig, movers, cases, ref, enc, act):
     goal_z = p0[:, 2:] + T([c["goal_z"] for c in cases])[:, None]
     target = T([c["targets"][0] for c in cases]) + p0[:, :2]
     limit = T([c["limit"] for c in cases])
-    rise = T([c["terrain"]["height"] if c.get("terrain") else 0.0 for c in cases])
+    rise = T([c["terrain"]["height"] * (-1 if c["terrain"].get("down") else 1) if c.get("terrain") else 0.0 for c in cases])
     kick = torch.tensor([bool(c.get("kick")) for c in cases], device="cuda")
-    shove = T([[0.65, 0.0, 0.0]])
+    shove = T([[math.atanh(0.38 / 1.1 / drive[0]), 0.0, 0.0]])
     _, _, _, last, cmd, h, c = start(n)
     live = torch.ones(n, dtype=torch.bool, device="cuda")
     arrived = fall = hit = ~live
@@ -101,7 +104,9 @@ def episode(rig, movers, cases, ref, enc, act):
         seg = out["pos"][: k + 1, i, :2]
         travel = float(((seg[1:] - seg[:-1]) ** 2).sum(1).__pow__(0.5).sum())
         tail = seg[-6:]
-        rows.append(dict(id=i, family=case["family"], pair=case["pair"], kick=bool(case.get("kick")), sign=case["sign"], open=bool(ref.open[i]), arrived=bool(arrived[i]), hit=bool(hit[i]), fall=bool(fall[i]), seconds=round(k * 0.2, 1), travel=round(travel, 2), gap=round(float(((seg[-1] - case["targets"][0]) ** 2).sum() ** 0.5), 2), peak=round(float(peak[i]), 1), minclear=round(float(low[i]), 3), still=bool(((tail[-1] - tail[0]) ** 2).sum() ** 0.5 < 0.1)))
+        pace = ((seg[1:] - seg[:-1]) ** 2).sum(1) ** 0.5 * 5
+        top = float(np.convolve(pace, np.ones(5) / 5, "valid").max()) if k >= 5 else 0.0
+        rows.append(dict(id=i, family=case["family"], pair=case["pair"], kick=bool(case.get("kick")), sign=case["sign"], open=bool(ref.open[i]), arrived=bool(arrived[i]), hit=bool(hit[i]), fall=bool(fall[i]), seconds=round(k * 0.2, 1), travel=round(travel, 2), top=round(top, 2), last=round(float(pace[-1]) if k else 0.0, 2), gap=round(float(((seg[-1] - case["targets"][0]) ** 2).sum() ** 0.5), 2), peak=round(float(peak[i]), 1), minclear=round(float(low[i]), 3), still=bool(((tail[-1] - tail[0]) ** 2).sum() ** 0.5 < 0.1)))
     return out, rows
 
 
@@ -117,17 +122,13 @@ def good(r):
 def main(args):
     import numpy as np
     import torch
-    # The deployment harness ships an older module of the same name without the wall helpers.
-    spec = importlib.util.spec_from_file_location("landscape", Path(__file__).with_name("landscape.py"))
-    sys.modules["landscape"] = module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
     from physics_fix import patch
 
     patch()
     from hillrig import Rig
 
     from frozen import Encoder, session
-    from locomotion_teacher import GRID, Teacher, to_raw
+    from locomotion_teacher import GRID, VX, Teacher, drive, to_raw
     from disturb import Movers, Walkers, static_walls
 
     root = Path(args[0])
@@ -144,6 +145,8 @@ def main(args):
         movers = Movers(rig, Walkers(cases))
         for job in args[2:]:
             name, _, path = job.partition("=")
+            name, _, limit = name.partition("@")
+            drive[0] = float(limit or VX)
             if name == "planner":
                 act = lambda o, h, c, p, yaw, v: (to_raw(ref.act(p, yaw, v)[0]), h, c)
             else:
@@ -154,7 +157,9 @@ def main(args):
             for f in families:
                 q = [r for r in rows if r["family"] == f]
                 clean = sum(good(r) for r in q)
-                print("  %-12s n=%2d clean=%2d arrived=%2d hit=%2d fall=%2d still=%2d" % (f, len(q), clean, *(sum(r[k] for r in q) for k in ("arrived", "hit", "fall", "still"))), flush=True)
+                done = [r for r in q if r["arrived"]] or [dict(travel=0, seconds=1, top=0, last=0)]
+                pace = sum(r["travel"] for r in done) / sum(r["seconds"] for r in done)
+                print("  %-12s n=%2d clean=%2d arrived=%2d hit=%2d fall=%2d still=%2d mean=%.2f top=%.2f last=%.2f" % (f, len(q), clean, *(sum(r[k] for r in q) for k in ("arrived", "hit", "fall", "still")), pace, max(r["top"] for r in done), sum(r["last"] for r in done) / len(done)), flush=True)
             (root / f"{name}.json").write_text(json.dumps(rows))
             np.savez(root / f"{name}.npz", **out)
     (root / "done").write_text("ok\n")

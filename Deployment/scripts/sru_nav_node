@@ -39,8 +39,9 @@ def main():
         raise ValueError('~original_policy must be a boolean')
     if original_policy and pol_param:
         raise ValueError('Clear ~policy_model_path before selecting the original policy')
-    variant = rospy.get_param('~go2_policy', 'landing_v2')
+    variant = rospy.get_param('~go2_policy', 'landing_v3')
     policies = {
+        'landing_v3': 'nav_policy_landing_v3.onnx',
         'landing_v2': 'nav_policy_landing_v2.onnx',
         'recovery': 'nav_policy_recovery.onnx',
         'steady980': 'nav_policy_recovery.onnx',  # Legacy experiment tag.
@@ -52,7 +53,7 @@ def main():
     elif variant in policies:
         policy_name = policies[variant]
     else:
-        raise ValueError('~go2_policy must be landing_v2, landing, recovery or r65')
+        raise ValueError('~go2_policy must be landing_v3, landing_v2, landing, recovery or r65')
     try:
         vae_model_path = _resolve_model_path(vae_param, 'vae_encoder.onnx')
         policy_model_path = _resolve_model_path(pol_param, policy_name)
@@ -81,6 +82,11 @@ def main():
         rospy.logwarn('Invalid ~policy_scale, falling back to {}'.format(
             list(constants.POLICY_SCALE)))
         policy_scale = list(constants.POLICY_SCALE)
+    # Only policies trained at a higher forward speed may use it.
+    max_vx = rospy.get_param('~policy_max_vx', constants.POLICY_MAX_VX)
+    if not original_policy and not pol_param and variant in max_vx:
+        policy_scale = [float(max_vx[variant])] + list(policy_scale[1:])
+    rospy.loginfo('Velocity limits: {}'.format(policy_scale))
 
     if not isinstance(low_pass_filter_coef, (list, tuple)) or len(low_pass_filter_coef) != 3:
         rospy.logwarn('Invalid ~low_pass_filter_coef, falling back to {}'.format(
