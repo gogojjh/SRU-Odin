@@ -59,6 +59,8 @@ hardware is unverified for Recovery, Landing, Landing v2 and Landing v3.**
 All weights except Original apply a capped 1.10× forward gain and a 0.85× yaw
 gain. `original_policy:=true` also restores the original gains. The
 [training pipeline](Train/go2_actor/README.md) describes all training stages.
+The [Landing v3 design notes](Train/go2_actor/DESIGN_LANDING_V3.md) (in Chinese)
+explain how the 1.5 m/s policy was trained.
 The forward limit is `policy_scale` (0.80 m/s) in `Deployment/config/sru_nav.yaml`.
 `policy_max_vx` in the same file raises it to 1.5 m/s for Landing v3 only.
 

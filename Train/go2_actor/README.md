@@ -154,6 +154,9 @@ weights were fixed before the first run on the final scenes.
 The network interface and latency do not change. The deployed forward command
 is `min(1.10 * 1.5 * tanh(raw), 1.5)`.
 
+[DESIGN_LANDING_V3.md](DESIGN_LANDING_V3.md) (in Chinese) explains each design
+choice, the result of every round, what did not help and where to continue.
+
 | File | Purpose |
 |---|---|
 | `speed_probe.py` | measures how fast the locomotion policy walks, stops and climbs |
@@ -161,7 +164,8 @@ is `min(1.10 * 1.5 * tanh(raw), 1.5)`.
 | `general_cases.py` | adds long halls, walking down stairs and moving obstacles met at full speed |
 
 1. `speed_probe.py` showed that the frozen locomotion policy reaches 1.50 m/s on
-   flat ground, stops within about 0.3 m on a straight line, and climbs
+   flat ground, stops within about 0.3 m on a straight line (up to 0.92 m while also
+   moving sideways), and climbs
    10–13 cm stairs at 1.5 m/s without falling.
 2. The planner that writes the labels now limits speed by clearance, stairs and
    goal distance. It prefers 0.10 m extra clearance to walls and 0.40 m to the
