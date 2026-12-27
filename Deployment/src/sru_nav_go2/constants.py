@@ -28,6 +28,7 @@ GOAL_JUMP_RESET_DISTANCE = 1.0         # meters
 # ---------------------------------------------------------------------------
 POLICY_SCALE = [0.80, 0.27, 0.90]      # [linear_x, linear_y, angular_z]
 POLICY_MAX_VX = {'landing_v3': 1.5, 'landing_v4': 1.5}  # forward limit of policies trained at higher speed, m/s
+FLAT_CEILING_POLICIES = ['landing_v3', 'landing_v4']  # see ceiling.py
 LATERAL_VELOCITY_SCALE = 1.0           # extra damping on linear_y
 
 # Low-pass filter coefficients (alpha): output = a*new + (1-a)*prev

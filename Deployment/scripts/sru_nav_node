@@ -88,6 +88,9 @@ def main():
     if not original_policy and not pol_param and variant in max_vx:
         policy_scale = [float(max_vx[variant])] + list(policy_scale[1:])
     rospy.loginfo('Velocity limits: {}'.format(policy_scale))
+    flat_ceiling = not original_policy and not pol_param and variant in rospy.get_param(
+        '~flat_ceiling_policies', constants.FLAT_CEILING_POLICIES)
+    rospy.loginfo('Flat ceiling:  {}'.format(flat_ceiling))
 
     if not isinstance(low_pass_filter_coef, (list, tuple)) or len(low_pass_filter_coef) != 3:
         rospy.logwarn('Invalid ~low_pass_filter_coef, falling back to {}'.format(
@@ -106,6 +109,7 @@ def main():
         control_frequency=control_frequency,
         policy_scale=policy_scale,
         original_policy=original_policy,
+        flat_ceiling=flat_ceiling,
         lateral_velocity_scale=lateral_velocity_scale,
         low_pass_filter_coef=low_pass_filter_coef,
         arrive_goal_threshold=arrive_goal_threshold,

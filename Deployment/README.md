@@ -84,6 +84,9 @@ Set `SRU_GO2_POLICY` to `landing`, `recovery` or `r65` before launch to roll
 back. The [policy guide](../README.md#go2-policy-weights) explains the differences.
 Append `original_policy:=true` to the navigation launch command to restore
 the original weights and gains. Leave `policy_model_path` empty for this mode.
+Landing v3 and v4 see a flat ceiling in place of the real one, because pipes and
+depth holes overhead make them stop in open space (`src/sru_nav_go2/ceiling.py`).
+Set `flat_ceiling_policies: []` in `config/sru_nav.yaml` to turn this off.
 The old filenames `steady980.onnx` and `go2_policy.onnx` remain aliases.
 A custom path uses the Go2 gains. Missing models stop startup.
 

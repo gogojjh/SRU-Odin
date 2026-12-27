@@ -15,6 +15,7 @@ from sensor_msgs.msg import Image
 from visualization_msgs.msg import Marker
 
 from sru_nav_go2 import constants
+from sru_nav_go2.ceiling import flatten_ceiling
 from sru_nav_go2.model import LearningModel
 from sru_nav_go2.visualization import VisualizationManager
 
@@ -49,11 +50,13 @@ class NavigationPolicyNode(object):
                  arrive_goal_threshold=constants.ARRIVE_GOAL_THRESHOLD,
                  use_sim=False,
                  reset_hidden_on_goal_jump=True,
-                 original_policy=False):
+                 original_policy=False,
+                 flat_ceiling=False):
         # Configuration
         self.use_sim = use_sim
         self.min_depth = float(min_depth)
         self.max_depth = float(max_depth)
+        self.flat_ceiling = bool(flat_ceiling)
         self.control_frequency = float(control_frequency)
         self.odom_ready = False
         self.arrive_goal_threshold = float(arrive_goal_threshold)
@@ -191,6 +194,8 @@ class NavigationPolicyNode(object):
             depth_array = depth_array.astype(np.float32, copy=False)
             depth_array[depth_array > self.max_depth] = 0.0
             depth_array[depth_array < self.min_depth] = 0.0
+            if self.flat_ceiling:
+                depth_array = flatten_ceiling(depth_array, self.gravity_vector)
             self.depth_image = depth_array
         except Exception as e:
             rospy.logerr('Error converting depth image: {}'.format(e))

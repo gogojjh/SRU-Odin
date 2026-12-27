@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 PKG = Path(__file__).resolve().parents[1]
 
 
@@ -49,6 +51,26 @@ class PolicySelectionTests(unittest.TestCase):
                 )
                 fast = filename in ("nav_policy_landing_v3.onnx", "nav_policy_landing_v4.onnx")
                 self.assertEqual(kwargs["policy_scale"], [1.5 if fast else 0.8, 0.27, 0.9])
+                self.assertEqual(kwargs["flat_ceiling"], fast)
+
+    def test_flat_ceiling_keeps_everything_below_it(self):
+        with patch.object(sys, "path", [str(PKG / "src"), *sys.path]):
+            from sru_nav_go2.ceiling import RAYS, flatten_ceiling
+        level = [0.0, 0.0, -1.0]
+        rise = RAYS[..., 2]
+        wall = np.full((1296, 1600), 2.0, np.float32)  # Odin image, wall 2 m ahead
+        seen = flatten_ceiling(wall, level)
+        self.assertEqual(seen.shape, (40, 64))
+        np.testing.assert_allclose(seen, 2.0, atol=1e-5)
+        holes = flatten_ceiling(np.zeros((480, 640), np.float32), level)
+        self.assertTrue((holes[rise <= 0] == 0).all())
+        np.testing.assert_allclose((holes * rise)[holes > 0], 2.5, atol=1e-4)
+        far = flatten_ceiling(np.full((480, 640), 7.0, np.float32), level)
+        np.testing.assert_allclose(far[rise * 7.0 <= 1.8], 7.0, atol=1e-5)
+        self.assertTrue((far[rise * 7.0 > 1.81] != 7.0).any())
+        nose_up = [-np.sin(0.3), 0.0, -np.cos(0.3)]
+        self.assertGreater((flatten_ceiling(np.zeros((480, 640), np.float32), nose_up) > 0).sum(),
+                           (holes > 0).sum())
 
     def test_unknown_variant_and_conflicting_custom_model_are_rejected(self):
         with self.assertRaises(ValueError):

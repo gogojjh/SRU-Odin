@@ -33,6 +33,10 @@ policy_max_vx: {landing_v3: 1.5, landing_v4: 1.5}  # m/s，按权重单独放宽
 # 只有在 1.5 m/s 下训练过的 Landing v3 用 1.5；切回别的权重自动回到 policy_scale 的 0.80
 # （Landing v2 直接放到 1.5 时，仿真碰撞约为 0.8 时的 3 倍）。
 # point_nav、LightNav、行人跟随读的是 policy_scale，仍按 0.80 算。还没上真机走过，第一次在空旷处试。
+flat_ceiling_policies: [landing_v3, landing_v4]
+# 这两个权重在空地上会因为真机天花板（管线、灯、深度空洞）站住不走，训练时只见过平天花板。
+# 列在这里的权重，喂给网络前把相机上方 1.8 m 以上的部分换成一块平天花板（src/sru_nav_go2/ceiling.py）。
+# 改成 [] 就关掉。还没上真机走过，第一次在空旷处试。
 lateral_velocity_scale: 1.0                      # 额外叠加在 vy 上的阻尼系数，1.0=不衰减
 # 保持 1.0 即用满 policy_scale[1] 的横移能力(训练时 vy 通道有 0.6~1.0 m/s
 # 可用)。调小会压低 vy 实际上限，策略横移避障的余地变小，只能更多依赖
