@@ -22,6 +22,14 @@ def runner_config(c: dict) -> dict:
     return dict(num_steps_per_env=16, save_interval=c["save"], empirical_normalization=False, reward_shifting_value=0.0, logger="tensorboard", policy=dict(POLICY), algorithm=algorithm)
 
 
+def bound_values(limit: float = 25.0) -> None:
+    """Keep the critic inside the range of possible returns (at most about 19). Without it, it diverged in some runs."""
+    from rsl_rl.modules import ActorCriticSRU
+
+    free = ActorCriticSRU.evaluate
+    ActorCriticSRU.evaluate = lambda self, *a, **k: limit * torch.tanh(free(self, *a, **k) / limit)
+
+
 class Feeder(threading.Thread):
     """Keep a fresh pool of scenes ready so layouts are not memorised."""
 
@@ -53,6 +61,7 @@ def main(name: str, c: dict) -> None:
     from rsl_rl.runners import OnPolicyRunner
     from world import World, make_scenes
 
+    bound_values()
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
     out = Path(os.environ["SRU_RUNS"]) / name
     out.mkdir(parents=True, exist_ok=False)

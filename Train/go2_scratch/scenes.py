@@ -14,8 +14,8 @@ from scipy import ndimage, sparse
 from scipy.sparse.csgraph import dijkstra
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "go2_actor"))
-from general_cases import descents, fill, halls, platforms, rooms, blocks, scene, walkers  # noqa: E402
-from landscape import parts, wall  # noqa: E402
+from general_cases import descents, fill, fits, halls, platforms, rooms, blocks, scene, walkers  # noqa: E402
+from landscape import parts, profile, wall  # noqa: E402
 
 CELL, X0, Y0, NX, NY = 0.05, -4.0, -5.0, 360, 200
 GX, GY = np.meshgrid(X0 + CELL * (np.arange(NX) + 0.5), Y0 + CELL * (np.arange(NY) + 0.5), indexing="ij")
@@ -23,7 +23,7 @@ STEP = 0.19  # metres, the highest edge the robot can walk over
 HEADROOM = 0.8  # metres, a box starting higher than this does not block the robot
 PAIRS = 6
 COARSE = 2  # cells of the route map per floor map cell
-MIX = dict(blocks=0.12, mazes=0.18, rooms=0.09, halls=0.09, open_floor=0.07, low_boxes=0.06, platforms=0.18, descents=0.05, walkers=0.08, pockets=0.05, poles=0.03)
+MIX = dict(blocks=0.11, mazes=0.16, rooms=0.08, halls=0.08, open_floor=0.06, low_boxes=0.06, platforms=0.10, descents=0.04, walkers=0.08, pockets=0.05, poles=0.05, decks=0.11, sealed=0.02)
 
 
 def mazes(rng: np.random.Generator) -> Dict:
@@ -119,6 +119,44 @@ def poles(rng: np.random.Generator) -> Dict:
     return c
 
 
+def decks(rng: np.random.Generator) -> Dict:
+    """Stairs or a ramp to a platform that carries boxes, rails or a pillar between the top step and the goal."""
+    u = rng.uniform
+    kind = ["step", "stairs", "stairs", "slope"][int(rng.integers(4))]
+    size, count, run = dict(step=(u(0.07, 0.15), 1, 0.32), stairs=(u(0.07, 0.14), int(rng.integers(3, 7)), u(0.28, 0.35)), slope=(u(7, 18), 1, u(1.1, 2.0)))[kind]
+    room = u(6.0, 9.5)
+    t = profile(kind, u(0.8, 2.4), u(1.3, 3.2), size, count, run, finish=min(room + 0.2, 13.4))
+    h, e, w = t["height"], t["top"], t["width"]
+    x = float(min(e + u(1.9, 4.5), room - 0.6))
+    y = float(u(-1, 1) * max(0.0, w / 2 - 0.5))
+    boxes = []
+    for _ in range(int(rng.integers(1, 6))):
+        a, b = u(0.08, 0.5), np.exp(u(math.log(0.08), math.log(0.75 * w)))
+        bx, by = u(e + 0.55, x + 0.6), u(-w / 2, w / 2)
+        q = wall(bx, max(by - b / 2, -w / 2), bx + a, min(by + b / 2, w / 2), h + u(0.15, 1.4), h)
+        if fits(*q, x, y):
+            boxes.append(q)
+    if u(0, 1) < 0.25:  # parapets
+        boxes += [wall(e + 0.3, s * w / 2 - (0.06 if s > 0 else 0), min(x + 1.0, t["finish"]), s * w / 2 + (0 if s > 0 else 0.06), h + u(0.4, 1.0), h) for s in (-1, 1)]
+    c = scene(x, y, boxes)
+    c.update(terrain=t, goal_z=h, room=room, ok=bool(boxes))
+    return c
+
+
+def sealed(rng: np.random.Generator) -> Dict:
+    """The goal cannot be reached. The robot should end up standing free of the walls."""
+    u, t = rng.uniform, 0.15
+    r, x0, h = 7.4, u(0.9, 3.0), u(0.8, 3.0)
+    c = scene(x0 + u(0.8, 3.0), u(-1.0, 1.0), [wall(x0, -r, x0 + t, r, h)])
+    if u(0, 1) < 0.5:
+        c = decks(rng)
+        top, w = c["terrain"]["height"], c["terrain"]["width"]
+        at = u(c["terrain"]["top"] + 0.7, max(c["terrain"]["top"] + 0.8, c["targets"][0][0] - 0.5))
+        c["boxes"].append(wall(at, -w / 2, at + t, w / 2, top + h, top))
+    c.update(closed=True, first=True, ok=True)
+    return c
+
+
 def routes(z: np.ndarray, clear: np.ndarray, rows: np.ndarray) -> np.ndarray:
     """(pairs, nx, ny) walking distance to each goal, longer close to walls. Used for the reward only."""
     free, room = clear[1::COARSE, 1::COARSE] > 0.22, clear[1::COARSE, 1::COARSE]
@@ -141,7 +179,7 @@ def routes(z: np.ndarray, clear: np.ndarray, rows: np.ndarray) -> np.ndarray:
     return (d[:, snap.ravel()].reshape(-1, nx, ny) + near[0] * CELL * COARSE).astype(np.float16)
 
 
-MAKERS: Dict[str, Callable] = dict(blocks=blocks, mazes=mazes, rooms=rooms, halls=halls, open_floor=open_floor, low_boxes=low_boxes, platforms=platforms, descents=descents, walkers=walkers, pockets=pockets, poles=poles)
+MAKERS: Dict[str, Callable] = dict(blocks=blocks, mazes=mazes, rooms=rooms, halls=halls, open_floor=open_floor, low_boxes=low_boxes, platforms=platforms, descents=descents, walkers=walkers, pockets=pockets, poles=poles, decks=decks, sealed=sealed)
 
 
 def floor_map(c: Dict) -> np.ndarray:
@@ -199,7 +237,7 @@ def pairs(rng: np.random.Generator, c: Dict, z: np.ndarray, flags: np.ndarray, c
     cell = lambda x, y: (min(max(int((x - X0) / CELL), 0), NX - 1), min(max(int((y - Y0) / CELL), 0), NY - 1))
     rows = []
     a, b = cell(0, 0), cell(*c["targets"][0])
-    if area[a] and area[a] == area[b]:
+    if area[a] and (area[a] == area[b] or c.get("closed")):
         rows.append((0.0, 0.0, z[a], *c["targets"][0], z[b], 0.0))
     if len(starts) and len(goals):
         easy = 0

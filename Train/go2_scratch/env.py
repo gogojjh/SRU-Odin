@@ -74,6 +74,7 @@ class Go2World:
         self.grid = torch.stack(torch.meshgrid(g, g, indexing="xy"), -1).view(-1, 2)  # x runs fastest, as in GridPatternCfg
         self.log: Dict[str, torch.Tensor] = {}
         self.recent = torch.full((len(KINDS), 400), -1.0, device=self.device)
+        self.shut = KINDS.index("sealed")
         self.slot = torch.zeros(len(KINDS), dtype=torch.long)
         self._reset(torch.arange(n, device=self.device))
 
@@ -311,9 +312,11 @@ class Go2World:
         for k, v in parts.items():
             self.log["Reward/" + k] = v.mean() * dt
         # Go2: a finished goal ends the task instead of being bootstrapped, which keeps the values bounded.
+        closed = self.world.kind[self.scene] == self.shut
         self.finished = self.at_goal > stay
         late = (self.episode_length_buf >= self.max_episode_length) | self.finished
-        self.success = (self.at_goal > 0) & (gap < 0.5)
+        calm = closed & (self.episode_length_buf >= self.max_episode_length) & (self.vel[:, :2].norm(dim=1) < 0.15)
+        self.success = ((self.at_goal > 0) & (gap < 0.5)) | calm
         self.touched = self.par.setdefault("touched", torch.zeros(self.num_envs, device=self.device))
         self.touched[self.impact > 0] = 1.0
         self.gap, self.away, self.idle = gap, away, clear * (toward > 0.7) * (self.vel[:, 0] < 0.3)
