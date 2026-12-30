@@ -306,7 +306,7 @@ class Go2World:
         hurt = (self.impact > 0) * (0.5 + 2.0 * self.impact)  # Go2: touching costs, but may be recovered from
         crash = (self.impact > 0.75) | (self.touching > 1.5)
         parts = dict(
-            goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash, fell=-30.0 * (self.fell & ~crash),
+            goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), stray=-0.5 * (self.moved - gain.clamp_min(0) / dt).clamp_min(0) * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash, fell=-30.0 * (self.fell & ~crash),
             blind=-3.0 * blind, side=-0.25 * now[:, 1].abs(), turn=-0.3 * now[:, 2].abs(), rate=-0.15 * rate, excess=-0.4 * excess,
         )
         for k, v in parts.items():

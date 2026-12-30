@@ -4,6 +4,7 @@ usage: train.py NAME [key=value ...]   keys and defaults are in CONFIG
 """
 
 import json
+import math
 import os
 import sys
 import threading
@@ -12,14 +13,14 @@ from pathlib import Path
 
 import torch
 
-CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250, forget=1, vclip=0.0)
+CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250, forget=1, vclip=0.0, steps=16, batches=4, floor=0.3)
 POLICY = dict(class_name="ActorCriticSRU", init_noise_std=1.0, actor_hidden_dims=[512, 256, 128], critic_hidden_dims=[512, 256, 128], activation="elu", rnn_hidden_size=512, rnn_type="lstm_sru", rnn_num_layers=1, dropout=0.2, num_cameras=1, image_input_dims=(64, 5, 8), height_input_dims=(64, 7, 7))
 
 
 def runner_config(c: dict) -> dict:
     """Values of B2WNavMDPORunnerCfg and B2WNavPPORunnerCfg."""
-    algorithm = dict(class_name=c["algorithm"], value_loss_coef=1.0, use_clipped_value_loss=c["vclip"] > 0, clip_param=0.2, value_clip_param=c["vclip"], entropy_coef=c["entropy"], num_learning_epochs=5, num_mini_batches=4, learning_rate=c["lr"], schedule="exponential" if c["algorithm"] == "MDPO" else "adaptive", gamma=c["gamma"], lam=0.95, desired_kl=c["kl"], max_grad_norm=1.0)
-    return dict(num_steps_per_env=16, save_interval=c["save"], empirical_normalization=False, reward_shifting_value=0.0, logger="tensorboard", policy=dict(POLICY), algorithm=algorithm)
+    algorithm = dict(class_name=c["algorithm"], value_loss_coef=1.0, use_clipped_value_loss=c["vclip"] > 0, clip_param=0.2, value_clip_param=c["vclip"], entropy_coef=c["entropy"], num_learning_epochs=5, num_mini_batches=c["batches"], learning_rate=c["lr"], schedule="exponential" if c["algorithm"] == "MDPO" else "adaptive", gamma=c["gamma"], lam=0.95, desired_kl=c["kl"], max_grad_norm=1.0)
+    return dict(num_steps_per_env=c["steps"], save_interval=c["save"], empirical_normalization=False, reward_shifting_value=0.0, logger="tensorboard", policy=dict(POLICY), algorithm=algorithm)
 
 
 def bound_values(limit: float = 25.0) -> None:
@@ -108,8 +109,12 @@ def main(name: str, c: dict) -> None:
         runner.current_learning_iteration = 0
     feeder = Feeder(c["seed"] * 1000 + 1, c["pool"])
     log, best = runner.log, {"rate": 0.0}
+    nets = [runner.alg.actor_critic_1, runner.alg.actor_critic_2] if runner.is_mdpo else [runner.alg.actor_critic]
 
     def logged(loc: dict) -> None:
+        with torch.no_grad():  # exploration must not die out, the adaptive learning rate would follow it down
+            for net in nets:
+                net.log_std.clamp_(min=math.log(c["floor"]))
         it, stats = loc["it"], {k: float(v) for k, v in env.log.items()}
         std = float((runner.alg.actor_critic_1 if runner.is_mdpo else runner.alg.actor_critic).action_std.mean())
         row = dict(it=it, t=round(time.time() - t), std=round(std, 4), lr=runner.alg.learning_rate, value=loc["mean_value_loss"], collect=round(loc["collection_time"], 2), learn=round(loc["learn_time"], 2), **{k: round(v, 4) for k, v in stats.items()})
