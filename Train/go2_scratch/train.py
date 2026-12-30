@@ -18,8 +18,8 @@ POLICY = dict(class_name="ActorCriticSRU", init_noise_std=1.0, actor_hidden_dims
 
 def runner_config(c: dict) -> dict:
     """Values of B2WNavMDPORunnerCfg and B2WNavPPORunnerCfg."""
-    algorithm = dict(class_name=c["algorithm"], value_loss_coef=0.02, use_clipped_value_loss=False, clip_param=0.2, value_clip_param=0.2, entropy_coef=c["entropy"], num_learning_epochs=5, num_mini_batches=4, learning_rate=c["lr"], schedule="exponential" if c["algorithm"] == "MDPO" else "adaptive", gamma=c["gamma"], lam=0.95, desired_kl=c["kl"], max_grad_norm=1.0)
-    return dict(num_steps_per_env=16, save_interval=c["save"], empirical_normalization=False, reward_shifting_value=0.05, logger="tensorboard", policy=dict(POLICY), algorithm=algorithm)
+    algorithm = dict(class_name=c["algorithm"], value_loss_coef=1.0, use_clipped_value_loss=False, clip_param=0.2, value_clip_param=0.2, entropy_coef=c["entropy"], num_learning_epochs=5, num_mini_batches=4, learning_rate=c["lr"], schedule="exponential" if c["algorithm"] == "MDPO" else "adaptive", gamma=c["gamma"], lam=0.95, desired_kl=c["kl"], max_grad_norm=1.0)
+    return dict(num_steps_per_env=16, save_interval=c["save"], empirical_normalization=False, reward_shifting_value=0.0, logger="tensorboard", policy=dict(POLICY), algorithm=algorithm)
 
 
 class Feeder(threading.Thread):

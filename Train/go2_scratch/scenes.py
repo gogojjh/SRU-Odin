@@ -23,7 +23,7 @@ STEP = 0.19  # metres, the highest edge the robot can walk over
 HEADROOM = 0.8  # metres, a box starting higher than this does not block the robot
 PAIRS = 6
 COARSE = 2  # cells of the route map per floor map cell
-MIX = dict(blocks=0.13, mazes=0.18, rooms=0.10, halls=0.10, open_floor=0.07, low_boxes=0.07, platforms=0.14, descents=0.05, walkers=0.08, pockets=0.05, poles=0.03)
+MIX = dict(blocks=0.12, mazes=0.18, rooms=0.09, halls=0.09, open_floor=0.07, low_boxes=0.06, platforms=0.18, descents=0.05, walkers=0.08, pockets=0.05, poles=0.03)
 
 
 def mazes(rng: np.random.Generator) -> Dict:

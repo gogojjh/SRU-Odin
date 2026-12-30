@@ -23,7 +23,8 @@ LENGTH, WIDTH = 0.35, 0.17  # half footprint of the body, m
 STAND, ODIN_Z = 0.302, 0.6265  # trunk and Odin height above the ground, m
 STATE = 19  # velocity 3, rates 3, gravity 3, last action 3, goal direction 3 and log distance, goal heading sin, cos, given
 HISTORY = 24  # motion steps kept for delayed images, odometry and commands
-FALL, CLIMB = 0.25, 0.19
+FALL = 0.25
+SCALE = 0.1  # keeps returns near 10, otherwise the value function becomes unstable
 RESPONSE = json.loads((Path(__file__).parent / "response.json").read_text())
 
 
@@ -81,7 +82,7 @@ class Go2World:
         n, d, w = len(ids), self.device, self.world
         u = lambda lo, hi, *k: lo + (hi - lo) * torch.rand(n, *k, device=d)
         s = torch.randint(w.n, (n,), device=d)
-        k = torch.randint(w.pairs.shape[1], (n,), device=d)
+        k = torch.randint(w.pairs.shape[1], (n,), device=d) * (torch.rand(n, device=d) < 0.7)  # pair 0 is the designed route
         row = w.pairs[s, k]
         self.pair[ids] = k
         self.scene[ids], self.pos[ids], self.ground[ids] = s, row[:, :2], row[:, 2]
@@ -252,8 +253,18 @@ class Go2World:
         height = self.encode_height(self._scan())
         time = (self.episode_length_buf / self.max_episode_length)[:, None]
         policy = torch.cat([self._state(self._past(self.par["lag_odom"]), True), seen], 1)
-        critic = torch.cat([self._state(self.hist[:, 0], False), time, height, clean], 1)
+        exact = self._state(self.hist[:, 0], False)
+        exact[:, 2:5] = self._guide()  # these entries are always zero for the critic
+        critic = torch.cat([exact, time, height, clean], 1)
         return {"policy": policy, "critic": critic}
+
+    def _guide(self) -> torch.Tensor:
+        """Remaining walking distance and its downhill direction in the body frame. Critic only."""
+        w, h = self.world, 0.15
+        at = lambda dx, dy: w.way(self.scene, self.pair, self.pos + torch.tensor([dx, dy], device=self.device))
+        slope = -torch.stack([at(h, 0.0) - at(-h, 0.0), at(0.0, h) - at(0.0, -h)], 1)
+        slope = turn(slope / slope.norm(dim=1, keepdim=True).clamp_min(1e-3), -self.yaw)
+        return torch.cat([at(0.0, 0.0).log1p()[:, None], slope], 1)
 
     def get_observations(self):
         obs = self._observe()
@@ -286,12 +297,15 @@ class Go2World:
         # Go2: distance gained along the walkable route, so detours and stairs are found without luck.
         left = self.world.way(self.scene, self.pair, self.pos)
         gain, self.left = (self.left - left).clamp(-1, 1), left
-        rate = (self.raw - self.last).abs().sum(1)
+        # Go2: smooth commands. Differences are taken after tanh, where they reach the legs.
+        now, old = self.raw.tanh(), self.last.tanh()
+        rate = (now - old).abs() @ torch.tensor([1.0, 1.0, 1.0], device=self.device)
+        excess = (self.raw.abs() - 1.5).clamp_min(0).sum(1)
         hurt = (self.impact > 0) * (0.5 + 2.0 * self.impact)  # Go2: touching costs, but may be recovered from
-        crash = (self.impact > 0.75) | (self.touching > 1.5) | self.fell
+        crash = (self.impact > 0.75) | (self.touching > 1.5)
         parts = dict(
-            goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash,
-            side=-0.1 * self.vel[:, 1].abs(), rate=-0.1 * rate,
+            goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash, fell=-30.0 * (self.fell & ~crash),
+            side=-0.25 * now[:, 1].abs(), turn=-0.15 * now[:, 2].abs(), rate=-0.25 * rate, excess=-0.1 * excess,
         )
         for k, v in parts.items():
             self.log["Reward/" + k] = v.mean() * dt
@@ -303,7 +317,7 @@ class Go2World:
         self.touched[self.impact > 0] = 1.0
         self.gap, self.away, self.idle = gap, away, clear * (toward > 0.7) * (self.vel[:, 0] < 0.3)
         self.clear = clear * (toward > 0.7)
-        return sum(parts.values()) * dt, crash, late
+        return SCALE * sum(parts.values()) * dt, crash | self.fell, late
 
     def _clear_ahead(self, reach: float = 3.0) -> torch.Tensor:
         """No obstacle in a 0.7 m wide strip ahead of the robot."""
@@ -336,6 +350,8 @@ class Go2World:
         self.log["Success/all"] = self.recent[self.recent >= 0].mean() if (self.recent >= 0).any() else self.recent.sum() * 0
         self.log["Behaviour/idle_when_clear"] = self.idle.sum() / self.clear.sum().clamp_min(1)
         self.log["Behaviour/speed"] = self.moved.mean()
+        self.log["Behaviour/command_change"] = (self.raw.tanh() - self.last.tanh()).abs().mean()
+        self.log["Behaviour/turning"] = self.raw[:, 2].tanh().abs().mean()
         return dict(self.log)
 
     def close(self) -> None:
