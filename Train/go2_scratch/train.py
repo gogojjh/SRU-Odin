@@ -91,9 +91,10 @@ def main(name: str, c: dict) -> None:
     from world import World, make_scenes
 
     bound_values()
-    if c["mirror"]:
-        import mirror
+    import mirror
 
+    mirror.fresh_starts()
+    if c["mirror"]:
         mirror.install(c["mirror"])
         Go2World.both_sides = True
     if c["forget"]:

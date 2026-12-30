@@ -3,6 +3,7 @@
 usage: diagnose.py CHECKPOINT.pt ENCODER.pth|old [kind,kind]
 """
 
+import os
 import sys
 
 import numpy as np
@@ -14,6 +15,7 @@ from exam import policy
 from world import World, make_scenes
 
 N = 2048
+NOISE = float(os.environ.get('SRU_NOISE', 0))  # action noise, 0 as on the robot
 
 
 def main(path: str, encoder: str, only: str = "") -> None:
@@ -40,6 +42,7 @@ def main(path: str, encoder: str, only: str = "") -> None:
     away = torch.full((N,), float('nan'), device=device)
     for _ in range(300):
         raw, h, _ = act(obs, h, h)
+        raw = raw + NOISE * torch.randn_like(raw)
         c = raw.tanh()
         jump, spin, steps, last = jump + ((c - last).abs().mean(1) * live).sum(), spin + (c[:, 2].abs() * live).sum(), steps + live.sum(), c
         m = live & (kind == KINDS.index('open_floor'))
