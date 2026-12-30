@@ -63,7 +63,7 @@ class Go2World:
         self.touching, self.frozen, self.drive_on, self.peak, self.left = z(), z(), z(), z(), z()
         self.par: Dict[str, torch.Tensor] = {}
         self.hist = z(HISTORY, 12)  # x, y, z, yaw, pitch, roll, vx, vy, wz, command
-        self.noise = sensor.Noise(n, self.device)
+        self.noise, self.noise_mirrored = sensor.Noise(n, self.device), sensor.Noise(n, self.device)
         self.rays = sensor.rays(self.device)
         self.mount = torch.tensor(sensor.MOUNT_P, device=self.device)
         self.limit = torch.tensor(LIMIT, device=self.device)
@@ -141,6 +141,7 @@ class Go2World:
         return self.episode_length_buf * DT * SUBSTEPS + self.tick
 
     tick = 0.0
+    both_sides = False  # append the mirrored view, used by mirror.py
 
     def _blocked(self, pos: torch.Tensor, yaw: torch.Tensor) -> torch.Tensor:
         rim = self.rim[None] * (1 + self.par["grow"][:, None, None] / 0.2)
@@ -220,16 +221,17 @@ class Go2World:
             g = g + torch.randn_like(g) * 0.01
         return torch.cat([v, w, g, self.raw, vec / dist, dist.log1p(), heading], 1)
 
-    def depth(self, row: torch.Tensor, lag: torch.Tensor, exact: bool = False) -> torch.Tensor:
-        """Pooled 40x64 depth image seen from a history row."""
+    def depth(self, row: torch.Tensor, lag: torch.Tensor, exact: bool = False, mirrored: bool = False) -> torch.Tensor:
+        """Pooled 40x64 depth image seen from a history row. `mirrored` is the view in the left-right mirrored world."""
+        side = torch.tensor([1.0, -1.0 if mirrored else 1.0, 1.0], device=self.device)
         R = attitude(row[:, 3], row[:, 4], row[:, 5])
         if not exact:
             t = self.par["tilt"]
             R = R @ attitude(t[:, 0], t[:, 1], t[:, 2])
         trunk = torch.cat([row[:, :2], row[:, 2:3] + STAND], 1)
         arm = self.mount + (0 if exact else self.par["offset"])
-        origin = trunk + (R * arm.expand(self.num_envs, 3)[:, None]).sum(-1)
-        rays = self.rays[None] @ R.transpose(1, 2)
+        origin = trunk + (R * (arm * side).expand(self.num_envs, 3)[:, None]).sum(-1)
+        rays = (self.rays * side)[None] @ R.transpose(1, 2)
         t = self.world.cast(self.scene, origin, rays, 14.0)
         lo, hi = self._movers(lag)
         return sensor.pool(cast_boxes(t, origin, rays, lo, hi))
@@ -254,6 +256,9 @@ class Go2World:
         height = self.encode_height(self._scan())
         time = (self.episode_length_buf / self.max_episode_length)[:, None]
         policy = torch.cat([self._state(self._past(self.par["lag_odom"]), True), seen], 1)
+        if self.both_sides:
+            self.noise_mirrored.level = self.noise.level
+            policy = torch.cat([policy, self.encode_depth(self.noise_mirrored(self.depth(self._past(lag), lag, mirrored=True)))], 1)
         exact = self._state(self.hist[:, 0], False)
         exact[:, 2:5] = self._guide()  # these entries are always zero for the critic
         critic = torch.cat([exact, time, height, clean], 1)
@@ -290,7 +295,7 @@ class Go2World:
         full = (gap.square() + (self.goal[:, 2] - self.ground).square()).sqrt()
         soft, tight = 0.25 / (1 + (full / 2.5).square()), 1.5 * level / (1 + (gap / 0.25).square()) / 0.1
         away = wrap(self.goal_yaw - self.yaw).abs()
-        align = self.has_yaw * (gap < 1.0) * (3.0 / (1 + away.square()) + 4.0 / (1 + (away / 0.2).square()))  # Go2: heading at the goal
+        align = self.has_yaw * (gap < 1.0) * (4.0 / (1 + away.square()) + 8.0 / (1 + (away / 0.2).square()))  # Go2: heading at the goal
         # Go2: do not stand still or walk backwards when the way ahead is clear.
         clear = self._clear_ahead() & (gap > 1.0) & (self.frozen <= 0) & (self.episode_length_buf > 5)
         toward = turn((self.goal[:, :2] - here) / gap[:, None].clamp_min(1e-3), -self.yaw)[:, 0]

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import torch
 
-CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250, forget=1, vclip=0.0, steps=16, batches=4, floor=0.3)
+CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250, forget=1, vclip=0.0, steps=16, batches=4, floor=0.3, mirror=0.5)
 POLICY = dict(class_name="ActorCriticSRU", init_noise_std=1.0, actor_hidden_dims=[512, 256, 128], critic_hidden_dims=[512, 256, 128], activation="elu", rnn_hidden_size=512, rnn_type="lstm_sru", rnn_num_layers=1, dropout=0.2, num_cameras=1, image_input_dims=(64, 5, 8), height_input_dims=(64, 7, 7))
 
 
@@ -91,6 +91,11 @@ def main(name: str, c: dict) -> None:
     from world import World, make_scenes
 
     bound_values()
+    if c["mirror"]:
+        import mirror
+
+        mirror.install(c["mirror"])
+        Go2World.both_sides = True
     if c["forget"]:
         forgetful_critic()
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
@@ -117,7 +122,7 @@ def main(name: str, c: dict) -> None:
                 net.log_std.clamp_(min=math.log(c["floor"]))
         it, stats = loc["it"], {k: float(v) for k, v in env.log.items()}
         std = float((runner.alg.actor_critic_1 if runner.is_mdpo else runner.alg.actor_critic).action_std.mean())
-        row = dict(it=it, t=round(time.time() - t), std=round(std, 4), lr=runner.alg.learning_rate, value=loc["mean_value_loss"], collect=round(loc["collection_time"], 2), learn=round(loc["learn_time"], 2), **{k: round(v, 4) for k, v in stats.items()})
+        row = dict(it=it, t=round(time.time() - t), std=round(std, 4), lr=runner.alg.learning_rate, value=loc["mean_value_loss"], asym=round(getattr(runner.alg, "asymmetry", 0.0), 3), collect=round(loc["collection_time"], 2), learn=round(loc["learn_time"], 2), **{k: round(v, 4) for k, v in stats.items()})
         with open(out / "log.jsonl", "a") as f:
             f.write(json.dumps(row) + "\n")
         if it % 50 == 0:

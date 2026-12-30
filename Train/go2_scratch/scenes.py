@@ -23,7 +23,7 @@ STEP = 0.19  # metres, the highest edge the robot can walk over
 HEADROOM = 0.8  # metres, a box starting higher than this does not block the robot
 PAIRS = 6
 COARSE = 2  # cells of the route map per floor map cell
-MIX = dict(blocks=0.11, mazes=0.16, rooms=0.08, halls=0.08, open_floor=0.06, low_boxes=0.06, platforms=0.10, descents=0.04, walkers=0.08, pockets=0.05, poles=0.05, decks=0.11, sealed=0.02)
+MIX = dict(blocks=0.10, mazes=0.15, rooms=0.08, halls=0.08, open_floor=0.05, low_boxes=0.05, platforms=0.10, descents=0.04, walkers=0.08, pockets=0.04, poles=0.04, decks=0.15, sealed=0.04)
 
 
 def mazes(rng: np.random.Generator) -> Dict:
@@ -136,7 +136,18 @@ def decks(rng: np.random.Generator) -> Dict:
         q = wall(bx, max(by - b / 2, -w / 2), bx + a, min(by + b / 2, w / 2), h + u(0.15, 1.4), h)
         if fits(*q, x, y):
             boxes.append(q)
-    if u(0, 1) < 0.25:  # parapets
+    if u(0, 1) < 0.45:  # one block right in front of the goal, passable on at least one side
+        a, b, back = u(0.15, 0.4), u(0.25, max(0.3, w - 1.0)), u(0.26, 0.6)
+        by = float(np.clip(y + rng.normal(0, 0.2), -w / 2 + b / 2, w / 2 - b / 2))
+        if x - back - a > e + 0.45:
+            boxes = [q for q in boxes if q[0][0] > x + 0.2]
+            boxes.append(wall(x - back - a, by - b / 2, x - back, by + b / 2, h + u(0.3, 1.5), h))
+    if u(0, 1) < 0.4:  # walls on both sides, standing on the lower floor
+        for side in (-1, 1):
+            near, far, thick = u(0.2, t["start"] + 0.3), x + u(-0.2, 0.7), 0.08
+            edge = side * (w / 2 + (0 if side > 0 else thick))
+            boxes.append(wall(near, edge, far, edge + thick, u(h + 0.6, h + 1.8)))
+    elif u(0, 1) < 0.25:  # parapets
         boxes += [wall(e + 0.3, s * w / 2 - (0.06 if s > 0 else 0), min(x + 1.0, t["finish"]), s * w / 2 + (0 if s > 0 else 0.06), h + u(0.4, 1.0), h) for s in (-1, 1)]
     c = scene(x, y, boxes)
     c.update(terrain=t, goal_z=h, room=room, ok=bool(boxes))
