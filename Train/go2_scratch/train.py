@@ -12,13 +12,13 @@ from pathlib import Path
 
 import torch
 
-CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250)
+CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250, forget=1, vclip=0.0)
 POLICY = dict(class_name="ActorCriticSRU", init_noise_std=1.0, actor_hidden_dims=[512, 256, 128], critic_hidden_dims=[512, 256, 128], activation="elu", rnn_hidden_size=512, rnn_type="lstm_sru", rnn_num_layers=1, dropout=0.2, num_cameras=1, image_input_dims=(64, 5, 8), height_input_dims=(64, 7, 7))
 
 
 def runner_config(c: dict) -> dict:
     """Values of B2WNavMDPORunnerCfg and B2WNavPPORunnerCfg."""
-    algorithm = dict(class_name=c["algorithm"], value_loss_coef=1.0, use_clipped_value_loss=False, clip_param=0.2, value_clip_param=0.2, entropy_coef=c["entropy"], num_learning_epochs=5, num_mini_batches=4, learning_rate=c["lr"], schedule="exponential" if c["algorithm"] == "MDPO" else "adaptive", gamma=c["gamma"], lam=0.95, desired_kl=c["kl"], max_grad_norm=1.0)
+    algorithm = dict(class_name=c["algorithm"], value_loss_coef=1.0, use_clipped_value_loss=c["vclip"] > 0, clip_param=0.2, value_clip_param=c["vclip"], entropy_coef=c["entropy"], num_learning_epochs=5, num_mini_batches=4, learning_rate=c["lr"], schedule="exponential" if c["algorithm"] == "MDPO" else "adaptive", gamma=c["gamma"], lam=0.95, desired_kl=c["kl"], max_grad_norm=1.0)
     return dict(num_steps_per_env=16, save_interval=c["save"], empirical_normalization=False, reward_shifting_value=0.0, logger="tensorboard", policy=dict(POLICY), algorithm=algorithm)
 
 
@@ -28,6 +28,34 @@ def bound_values(limit: float = 25.0) -> None:
 
     free = ActorCriticSRU.evaluate
     ActorCriticSRU.evaluate = lambda self, *a, **k: limit * torch.tanh(free(self, *a, **k) / limit)
+
+
+def forgetful_critic() -> None:
+    """Give the critic no memory across steps. It sees the full state; carried-over memory made it diverge.
+
+    Its hidden state lives through hundreds of weight updates in one episode. The actor keeps its memory.
+    """
+    from rsl_rl.modules import ActorCriticSRU
+    from rsl_rl.modules.actor_critic_sru import MemorySRU, unpad_trajectories
+
+    build, forward = ActorCriticSRU.__init__, MemorySRU.forward
+
+    def init(self, *a, **k):
+        build(self, *a, **k)
+        self.memory_c.single_step = True
+
+    def step(self, x, masks=None, hidden_states=None):
+        if not getattr(self, "single_step", False):
+            return forward(self, x, masks, hidden_states)
+        n = self.rnn.num_layers, x.shape[:-1].numel(), self.rnn.hidden_size
+        zero = x.new_zeros(n)
+        out = self.rnn(x.reshape(1, -1, x.shape[-1]), (zero, zero))[0].view(*x.shape[:-1], -1)
+        if masks is not None:
+            return unpad_trajectories(out, masks)
+        self.hidden_states = (zero, zero)  # stored by rsl_rl, not used
+        return out.unsqueeze(0)
+
+    ActorCriticSRU.__init__, MemorySRU.forward = init, step
 
 
 class Feeder(threading.Thread):
@@ -62,6 +90,8 @@ def main(name: str, c: dict) -> None:
     from world import World, make_scenes
 
     bound_values()
+    if c["forget"]:
+        forgetful_critic()
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
     out = Path(os.environ["SRU_RUNS"]) / name
     out.mkdir(parents=True, exist_ok=False)
