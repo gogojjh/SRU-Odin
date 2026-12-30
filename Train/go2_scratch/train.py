@@ -13,7 +13,7 @@ from pathlib import Path
 
 import torch
 
-CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250, forget=1, vclip=0.0, steps=16, batches=4, floor=0.3, mirror=0.5)
+CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250, forget=1, vclip=0.0, steps=16, batches=4, floor=0.3, mirror=0.5, stray=0.5)
 POLICY = dict(class_name="ActorCriticSRU", init_noise_std=1.0, actor_hidden_dims=[512, 256, 128], critic_hidden_dims=[512, 256, 128], activation="elu", rnn_hidden_size=512, rnn_type="lstm_sru", rnn_num_layers=1, dropout=0.2, num_cameras=1, image_input_dims=(64, 5, 8), height_input_dims=(64, 7, 7))
 
 
@@ -86,6 +86,7 @@ class Feeder(threading.Thread):
 
 def main(name: str, c: dict) -> None:
     import encoders
+    import env as env_module
     from env import Go2World
     from rsl_rl.runners import OnPolicyRunner
     from world import World, make_scenes
@@ -107,6 +108,7 @@ def main(name: str, c: dict) -> None:
     world = World(make_scenes(c["seed"] * 1000, c["pool"]), device)
     print("scenes", world.n, "in", round(time.time() - t), "s", flush=True)
     depth = encoders.frozen(Path(c["depth_weights"] or encoders.DEPTH_WEIGHTS), device, (40, 64))
+    env_module.STRAY = c["stray"]
     env = Go2World(world, c["envs"], depth, encoders.frozen(encoders.HEIGHT_WEIGHTS, device, (51, 51)), c["seed"])
     torch.manual_seed(c["seed"])
     runner = OnPolicyRunner(env, runner_config(c), log_dir=str(out), device=device)

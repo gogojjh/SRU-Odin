@@ -24,6 +24,7 @@ STAND, ODIN_Z = 0.302, 0.6265  # trunk and Odin height above the ground, m
 STATE = 19  # velocity 3, rates 3, gravity 3, last action 3, goal direction 3 and log distance, goal heading sin, cos, given
 HISTORY = 24  # motion steps kept for delayed images, odometry and commands
 FALL = 0.25
+STRAY = 0.5  # cost per metre walked without getting closer along the route
 SCALE = 0.1  # keeps returns near 10, otherwise the value function becomes unstable
 RESPONSE = json.loads((Path(__file__).parent / "response.json").read_text())
 
@@ -58,7 +59,7 @@ class Go2World:
         z = lambda *k: torch.zeros(n, *k, device=self.device)
         self.scene, self.pair, self.episode_length_buf = z().long(), z().long(), z().long()
         self.pos, self.yaw, self.ground, self.vel, self.sway = z(2), z(), z(), z(3), z(6)
-        self.goal, self.goal_yaw, self.has_yaw, self.at_goal = z(3), z(), z(), z()
+        self.goal, self.goal_yaw, self.has_yaw, self.at_goal, self.hint = z(3), z(), z(), z(), z()
         self.raw, self.last, self.cmd = z(3), z(3), z(3)
         self.touching, self.frozen, self.drive_on, self.peak, self.left = z(), z(), z(), z(), z()
         self.par: Dict[str, torch.Tensor] = {}
@@ -88,6 +89,8 @@ class Go2World:
         self.pair[ids] = k
         self.scene[ids], self.pos[ids], self.ground[ids] = s, row[:, :2], row[:, 2]
         self.goal[ids], self.yaw[ids] = row[:, 3:6], row[:, 6] + u(-0.1, 0.1)
+        # Go2: goals often come without a height. The node then uses the height the robot has at that moment.
+        self.hint[ids] = torch.where(u(0, 1) < 0.5, row[:, 5], row[:, 2])
         self.goal_yaw[ids], self.has_yaw[ids] = u(-math.pi, math.pi), (u(0, 1) < 0.5).float()
         for k in ("vel", "sway", "raw", "last", "cmd", "at_goal", "touching", "drive_on", "peak"):
             getattr(self, k)[ids] = 0.0
@@ -208,7 +211,7 @@ class Go2World:
         lever = self.par["lever"]
         R = attitude(row[:, 3], row[:, 4], row[:, 5])
         here = row[:, :2] + turn(torch.stack([lever, 0 * lever], 1), row[:, 3])
-        gap = torch.cat([self.goal[:, :2] - here, (self.goal[:, 2] - row[:, 2])[:, None]], 1)
+        gap = torch.cat([self.goal[:, :2] - here, ((self.hint if noisy else self.goal[:, 2]) - row[:, 2])[:, None]], 1)
         vec = (R * gap[:, :, None]).sum(1)
         dist = vec.norm(dim=1, keepdim=True).clamp_min(1e-6)
         v = torch.stack([row[:, 6], row[:, 7] + lever * row[:, 8], torch.zeros_like(lever)], 1)
@@ -311,7 +314,7 @@ class Go2World:
         hurt = (self.impact > 0) * (0.5 + 2.0 * self.impact)  # Go2: touching costs, but may be recovered from
         crash = (self.impact > 0.75) | (self.touching > 1.5)
         parts = dict(
-            goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), stray=-0.5 * (self.moved - gain.clamp_min(0) / dt).clamp_min(0) * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash, fell=-30.0 * (self.fell & ~crash),
+            goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), stray=-STRAY * (self.moved - gain.clamp_min(0) / dt).clamp_min(0) * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash, fell=-30.0 * (self.fell & ~crash),
             blind=-3.0 * blind, side=-0.25 * now[:, 1].abs(), turn=-0.3 * now[:, 2].abs(), rate=-0.15 * rate, excess=-0.4 * excess,
         )
         for k, v in parts.items():
