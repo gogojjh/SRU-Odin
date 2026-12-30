@@ -35,14 +35,17 @@ class Noise:
     """Per-episode strength of the disturbances; new random fields for every image."""
 
     def __init__(self, n: int, device: str):
-        self.level = torch.zeros(n, 4, device=device)  # range noise, wrong side at edges, scattered holes, block holes
+        self.level = torch.zeros(n, 5, device=device)  # range noise, wrong side at edges, scattered holes, block holes, blackouts
+        self.dark = torch.zeros(n, device=device)
         self.resample(torch.arange(n, device=device))
 
     def resample(self, ids: torch.Tensor) -> None:
-        u = torch.rand(len(ids), 6, device=self.level.device)
+        u = torch.rand(len(ids), 8, device=self.level.device)
         self.level[ids, 0] = 0.5 + u[:, 0]
         self.level[ids, 1] = 0.05 * u[:, 1]
         self.level[ids, 2] = torch.where(u[:, 4] < 0.7, 0.25 * u[:, 2] ** 2, 0.0)
+        self.level[ids, 4] = torch.where(u[:, 6] < 0.15, 0.02 + 0.06 * u[:, 7], 0.0)
+        self.dark[ids] = 0
         self.level[ids, 3] = torch.where(u[:, 5] < 0.5, 0.25 * u[:, 3] ** 2, 0.0)
 
     def __call__(self, img: torch.Tensor) -> torch.Tensor:
@@ -57,4 +60,8 @@ class Noise:
         lost = torch.rand_like(img) < lv[:, 2] * (0.3 + img / 5.0).clamp(max=1.5)
         blob = torch.nn.functional.interpolate(torch.rand(n, 1, 11, 17, device=d), (ROWS, COLS), mode="bilinear", align_corners=False)[:, 0]
         lost |= blob < torch.where(lv[:, 3] > 0, 0.12 + 0.55 * lv[:, 3], -1.0)
+        # The whole image is gone for up to one second.
+        start = (self.dark <= 0) & (torch.rand(n, device=d) < self.level[:, 4])
+        self.dark = torch.where(start, torch.randint(1, 6, (n,), device=d).float(), self.dark - 1)
+        lost |= (self.dark > 0)[:, None, None]
         return torch.where((img > 0) & ~lost & (out >= NEAR) & (out <= FAR), out, 0.0)

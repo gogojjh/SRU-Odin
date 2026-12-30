@@ -55,11 +55,11 @@ class Go2World:
         self.cfg, self.unwrapped, self.extras = SimpleNamespace(), self, {}
         torch.manual_seed(seed)
         z = lambda *k: torch.zeros(n, *k, device=self.device)
-        self.scene, self.episode_length_buf = z().long(), z().long()
+        self.scene, self.pair, self.episode_length_buf = z().long(), z().long(), z().long()
         self.pos, self.yaw, self.ground, self.vel, self.sway = z(2), z(), z(), z(3), z(6)
         self.goal, self.goal_yaw, self.has_yaw, self.at_goal = z(3), z(), z(), z()
         self.raw, self.last, self.cmd = z(3), z(3), z(3)
-        self.touching, self.frozen, self.drive_on, self.peak = z(), z(), z(), z()
+        self.touching, self.frozen, self.drive_on, self.peak, self.left = z(), z(), z(), z(), z()
         self.par: Dict[str, torch.Tensor] = {}
         self.hist = z(HISTORY, 12)  # x, y, z, yaw, pitch, roll, vx, vy, wz, command
         self.noise = sensor.Noise(n, self.device)
@@ -81,7 +81,9 @@ class Go2World:
         n, d, w = len(ids), self.device, self.world
         u = lambda lo, hi, *k: lo + (hi - lo) * torch.rand(n, *k, device=d)
         s = torch.randint(w.n, (n,), device=d)
-        row = w.pairs[s, torch.randint(w.pairs.shape[1], (n,), device=d)]
+        k = torch.randint(w.pairs.shape[1], (n,), device=d)
+        row = w.pairs[s, k]
+        self.pair[ids] = k
         self.scene[ids], self.pos[ids], self.ground[ids] = s, row[:, :2], row[:, 2]
         self.goal[ids], self.yaw[ids] = row[:, 3:6], row[:, 6] + u(-0.1, 0.1)
         self.goal_yaw[ids], self.has_yaw[ids] = u(-math.pi, math.pi), (u(0, 1) < 0.5).float()
@@ -105,6 +107,7 @@ class Go2World:
         self.start_gap = self.start_gap if hasattr(self, "start_gap") else torch.zeros(self.num_envs, device=d)
         self.start_gap[ids] = row[:, 7]
         self.hist[ids] = self._pose()[ids][:, None]
+        self.left[ids] = self.world.way(self.scene, self.pair, self.pos)[ids]
 
     def _pose(self) -> torch.Tensor:
         """Current history row. The body follows the floor under the front and rear legs."""
@@ -280,11 +283,14 @@ class Go2World:
         clear = self._clear_ahead() & (gap > 1.0) & (self.frozen <= 0) & (self.episode_length_buf > 5)
         toward = turn((self.goal[:, :2] - here) / gap[:, None].clamp_min(1e-3), -self.yaw)[:, 0]
         idle = clear * (toward > 0.7) * (1 - self.vel[:, 0] / 0.5).clamp(0, 1.5)
+        # Go2: distance gained along the walkable route, so detours and stairs are found without luck.
+        left = self.world.way(self.scene, self.pair, self.pos)
+        gain, self.left = (self.left - left).clamp(-1, 1), left
         rate = (self.raw - self.last).abs().sum(1)
         hurt = (self.impact > 0) * (0.5 + 2.0 * self.impact)  # Go2: touching costs, but may be recovered from
         crash = (self.impact > 0.75) | (self.touching > 1.5) | self.fell
         parts = dict(
-            goal=on * (soft + tight + align), idle=-0.5 * idle, touch=-5.0 * hurt, crash=-50.0 * crash,
+            goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash,
             side=-0.1 * self.vel[:, 1].abs(), rate=-0.1 * rate,
         )
         for k, v in parts.items():

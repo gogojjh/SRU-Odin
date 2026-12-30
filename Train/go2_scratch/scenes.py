@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
 import numpy as np
-from scipy import ndimage
+from scipy import ndimage, sparse
+from scipy.sparse.csgraph import dijkstra
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "go2_actor"))
 from general_cases import descents, fill, halls, platforms, rooms, blocks, scene, walkers  # noqa: E402
@@ -21,7 +22,8 @@ GX, GY = np.meshgrid(X0 + CELL * (np.arange(NX) + 0.5), Y0 + CELL * (np.arange(N
 STEP = 0.19  # metres, the highest edge the robot can walk over
 HEADROOM = 0.8  # metres, a box starting higher than this does not block the robot
 PAIRS = 6
-MIX = dict(blocks=0.16, mazes=0.20, rooms=0.12, halls=0.12, open_floor=0.08, low_boxes=0.07, platforms=0.12, descents=0.04, walkers=0.09)
+COARSE = 2  # cells of the route map per floor map cell
+MIX = dict(blocks=0.13, mazes=0.18, rooms=0.10, halls=0.10, open_floor=0.07, low_boxes=0.07, platforms=0.14, descents=0.05, walkers=0.08, pockets=0.05, poles=0.03)
 
 
 def mazes(rng: np.random.Generator) -> Dict:
@@ -90,7 +92,56 @@ def low_boxes(rng: np.random.Generator) -> Dict:
     return scene(x, y, boxes)
 
 
-MAKERS: Dict[str, Callable] = dict(blocks=blocks, mazes=mazes, rooms=rooms, halls=halls, open_floor=open_floor, low_boxes=low_boxes, platforms=platforms, descents=descents, walkers=walkers)
+def pockets(rng: np.random.Generator) -> Dict:
+    """The robot starts inside a niche that is open behind it and has to back out or turn round."""
+    u, t = rng.uniform, 0.12
+    w, front, back, h = u(0.33, 0.95), u(0.55, 1.8), u(0.3, 2.2), u(0.4, 2.6)
+    boxes = [wall(front, -w - t, front + t, w + t, h), wall(-back, w, front, w + t, h), wall(-back, -w - t, front, -w, h)]
+    a = u(-1.2, 1.2) if u(0, 1) < 0.75 else u(-math.pi, math.pi)
+    d = u(2.0, 6.0)
+    x, y = float(np.clip(d * math.cos(a), -3.2, 12.0)), float(np.clip(d * math.sin(a), -4.2, 4.2))
+    c = scene(x, y, fill(rng, x, y, int(rng.integers(0, 4)), boxes))
+    c.update(first=True, ok=abs(y) > w + t + 0.4 or x > front + t + 0.45 or x < -back - 0.45)
+    return c
+
+
+def poles(rng: np.random.Generator) -> Dict:
+    """Thin uprights: chair and table legs, stands, posts."""
+    u = rng.uniform
+    x, y = u(2.5, 9.0), float(np.clip(rng.normal(0, 1.0), -2.5, 2.5))
+    boxes = []
+    for _ in range(int(rng.integers(6, 26))):
+        s, px, py = u(0.025, 0.09), u(0.6, x + 0.5), u(-2.6, 2.6)
+        if min(math.hypot(px, py), math.hypot(px - x, py - y)) > 0.55:
+            boxes.append(wall(px - s / 2, py - s / 2, px + s / 2, py + s / 2, u(0.35, 2.0)))
+    c = scene(x, y, boxes)
+    c["room"] = 14.0 if x > 7 else 7.4
+    return c
+
+
+def routes(z: np.ndarray, clear: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """(pairs, nx, ny) walking distance to each goal, longer close to walls. Used for the reward only."""
+    free, room = clear[1::COARSE, 1::COARSE] > 0.22, clear[1::COARSE, 1::COARSE]
+    nx, ny = free.shape
+    number = np.arange(nx * ny).reshape(nx, ny)
+    price = 1 + 2.5 * np.clip(0.45 - room, 0, 0.25) / 0.25
+    a, b, w = [], [], []
+    for i, j in ((1, 0), (0, 1), (1, 1), (1, -1)):
+        p = (slice(0, nx - i), slice(0, ny - j) if j >= 0 else slice(1, ny))
+        q = (slice(i, nx), slice(j, ny) if j >= 0 else slice(0, ny - 1))
+        on = free[p] & free[q]
+        a.append(number[p][on]), b.append(number[q][on])
+        w.append((CELL * COARSE * math.hypot(i, j) * (price[p] + price[q]) / 2)[on])
+    graph = sparse.csr_matrix((np.concatenate(w), (np.concatenate(a), np.concatenate(b))), (nx * ny, nx * ny))
+    near = ndimage.distance_transform_edt(~free, return_indices=True)
+    snap = number[tuple(near[1])]
+    goal = [snap[min(max(int((g[3] - X0) / CELL / COARSE), 0), nx - 1), min(max(int((g[4] - Y0) / CELL / COARSE), 0), ny - 1)] for g in rows]
+    d = dijkstra(graph, directed=False, indices=goal)
+    d = np.where(np.isfinite(d), d, 40.0).reshape(-1, nx * ny)
+    return (d[:, snap.ravel()].reshape(-1, nx, ny) + near[0] * CELL * COARSE).astype(np.float16)
+
+
+MAKERS: Dict[str, Callable] = dict(blocks=blocks, mazes=mazes, rooms=rooms, halls=halls, open_floor=open_floor, low_boxes=low_boxes, platforms=platforms, descents=descents, walkers=walkers, pockets=pockets, poles=poles)
 
 
 def floor_map(c: Dict) -> np.ndarray:
@@ -130,8 +181,8 @@ def rasterise(c: Dict) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     return z, top, solid | (edge.astype(np.uint8) << 1)
 
 
-def pairs(rng: np.random.Generator, c: Dict, z: np.ndarray, flags: np.ndarray, count: int = PAIRS) -> np.ndarray:
-    """(count, 8): start xyz, goal xyz, route exists straight ahead of the start (yaw), direct distance."""
+def pairs(rng: np.random.Generator, c: Dict, z: np.ndarray, flags: np.ndarray, count: int = PAIRS) -> Tuple[np.ndarray, np.ndarray]:
+    """(count, 8) start xyz, goal xyz, start yaw, direct distance; and the clearance map."""
     blocked = flags > 0
     low = np.zeros_like(blocked)
     for axis, shift in ((0, 1), (0, -1), (1, 1), (1, -1)):  # both sides of a high edge
@@ -152,7 +203,7 @@ def pairs(rng: np.random.Generator, c: Dict, z: np.ndarray, flags: np.ndarray, c
         rows.append((0.0, 0.0, z[a], *c["targets"][0], z[b], 0.0))
     if len(starts) and len(goals):
         easy = 0
-        for _ in range(0 if c.get("movers") else 400):
+        for _ in range(0 if c.get("movers") or c.get("first") else 400):
             if len(rows) >= count:
                 break
             a, b = tuple(starts[rng.integers(len(starts))]), tuple(goals[rng.integers(len(goals))])
@@ -170,9 +221,9 @@ def pairs(rng: np.random.Generator, c: Dict, z: np.ndarray, flags: np.ndarray, c
                 yaw = rng.uniform(-math.pi, math.pi) if rng.random() < 0.6 else math.atan2(q[1] - p[1], q[0] - p[0]) + rng.normal(0, 0.4)
                 rows.append((*p, z[a], *q, z[b], yaw))
     if not rows:
-        return np.zeros((0, 8), np.float32)
+        return np.zeros((0, 8), np.float32), clear
     rows = [rows[k % len(rows)] for k in range(count)]
-    return np.array([(*r, math.hypot(r[3] - r[0], r[4] - r[1])) for r in rows], np.float32)
+    return np.array([(*r, math.hypot(r[3] - r[0], r[4] - r[1])) for r in rows], np.float32), clear
 
 
 def triangles(lo, hi, pitch: float = 0.0, centre=None) -> np.ndarray:
@@ -233,14 +284,14 @@ def build(args: Tuple[int, int]) -> List[Dict]:
         if rng.random() < 0.5:
             c = flip(c)
         z, top, flags = rasterise(c)
-        p = pairs(rng, c, z, flags)
+        p, clear = pairs(rng, c, z, flags)
         if len(p) == 0:
             continue
         movers = np.zeros((2, 11), np.float32)  # lo xyz, hi xyz, velocity xy, delay, travel, on
         for k, m in enumerate(c.get("movers", [])[:2]):
             lo, hi = c["boxes"][m["box"]]
             movers[k] = (*lo, *hi, *m["vel"], m["delay"], m["travel"], 1)
-        out.append(dict(kind=names.index(name), room=c["room"], pairs=p, movers=movers, tri=mesh(rng, c), z=z.astype(np.float16), top=top.astype(np.float16), flags=flags.astype(np.uint8)))
+        out.append(dict(kind=names.index(name), route=routes(z, clear, p), room=c["room"], pairs=p, movers=movers, tri=mesh(rng, c), z=z.astype(np.float16), top=top.astype(np.float16), flags=flags.astype(np.uint8)))
     return out
 
 

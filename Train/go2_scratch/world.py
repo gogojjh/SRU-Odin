@@ -8,7 +8,7 @@ import torch
 import warp as wp
 
 import scenes
-from scenes import CELL, NX, NY, STEP, X0, Y0
+from scenes import CELL, COARSE, NX, NY, STEP, X0, Y0
 
 SPACING = 40.0  # metres between scene origins in the shared mesh
 wp.config.quiet = True
@@ -42,7 +42,7 @@ class World:
         T = lambda k, t: torch.as_tensor(np.stack([r[k] for r in rows]), dtype=t, device=device)
         self.shift = torch.as_tensor(shift, device=device)
         self.z, self.top, self.flags = T("z", torch.half), T("top", torch.half), T("flags", torch.uint8)
-        self.pairs, self.movers = T("pairs", torch.float32), T("movers", torch.float32)
+        self.pairs, self.movers, self.route = T("pairs", torch.float32), T("movers", torch.float32), T("route", torch.half)
         self.room = torch.tensor([r["room"] for r in rows], dtype=torch.float32, device=device)
         self.kind = torch.tensor([r["kind"] for r in rows], device=device)
 
@@ -55,6 +55,16 @@ class World:
         """Map value at points p (n, k, 2) of scenes s (n,). Outside the map the floor is flat."""
         i, j, inside = self.index(p[..., 0], p[..., 1])
         return torch.where(inside, getattr(self, what)[s[:, None], i, j].float(), 0.0)
+
+    def way(self, s: torch.Tensor, k: torch.Tensor, p: torch.Tensor) -> torch.Tensor:
+        """Walking distance (n,) from points p (n, 2) to the goal of pair k, bilinear."""
+        r = self.route
+        x, y = (p[:, 0] - X0) / (CELL * COARSE) - 0.5, (p[:, 1] - Y0) / (CELL * COARSE) - 0.5
+        x, y = x.clamp(0, r.shape[2] - 1.001), y.clamp(0, r.shape[3] - 1.001)
+        i, j = x.long(), y.long()
+        a, b = x - i, y - j
+        at = lambda i, j: r[s, k, i, j].float()
+        return (1 - a) * ((1 - b) * at(i, j) + b * at(i, j + 1)) + a * ((1 - b) * at(i + 1, j) + b * at(i + 1, j + 1))
 
     def hits(self, s: torch.Tensor, p: torch.Tensor, ground: torch.Tensor) -> torch.Tensor:
         """Which footprint points (n, k, 2) touch something for a robot standing at height `ground` (n,)."""

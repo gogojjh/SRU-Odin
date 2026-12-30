@@ -18,10 +18,10 @@ while len(cases) < 160:
         continue
     c["ceiling"] = 30.0
     z, top, flags = rasterise(c)
-    p = pairs(rng, c, z, flags)
+    p, clear = pairs(rng, c, z, flags)
     if len(p):
         cases.append(c)
-        rows.append(dict(kind=0, room=c["room"], pairs=p, movers=np.zeros((2, 11), np.float32), tri=mesh(rng, c), z=z, top=top, flags=flags))
+        rows.append(dict(kind=0, room=c["room"], pairs=p, route=scenes.routes(z, clear, p), movers=np.zeros((2, 11), np.float32), tri=mesh(rng, c), z=z, top=top, flags=flags))
 w, ref = World(rows), HillScene(cases, 2, "real")
 n, s = len(cases), torch.arange(len(cases), device="cuda:0")
 row = w.pairs[s, 1]
