@@ -35,14 +35,26 @@ def main(path: str, encoder: str, only: str = "") -> None:
     e._reset = lambda ids: None  # keep finished robots where they are; only the first ending counts
     obs = e._observe()["policy"]
     z_end = torch.zeros(N, device=device)
+    jump, spin, pace, steps, last = 0.0, 0.0, 0.0, 0, torch.zeros(N, 3, device=device)
+    flat = torch.zeros(5, device=device)
+    away = torch.full((N,), float('nan'), device=device)
     for _ in range(300):
-        raw, h, _ = act(torch.cat([obs[:, :16], obs[:, 19:]], 1), h, h)
+        raw, h, _ = act(obs, h, h)
+        c = raw.tanh()
+        jump, spin, steps, last = jump + ((c - last).abs().mean(1) * live).sum(), spin + (c[:, 2].abs() * live).sum(), steps + live.sum(), c
+        m = live & (kind == KINDS.index('open_floor'))
+        flat += torch.stack([m.sum(), (c[:, 2].abs() * m).sum(), (c[:, 2] * m).sum().abs(), (c[:, 1].abs() * m).sum(), ((e.vel[:, 2].abs() > 0.45) * m).sum()])
         obs, _, done, _ = e.step(raw)
+        pace += (e.moved * live).sum()
         touched = torch.maximum(touched, (e.impact > 0).float() * live)
         new = live & (done > 0)
         code = torch.where(e.success, 1, torch.where(e.fell, 4, torch.where(e.impact > 0.75, 2, torch.where(e.touching > 1.5, 3, 5))))
         out, end, z_end = torch.where(new, code, out), torch.where(new[:, None], e.pos, end), torch.where(new, e.ground, z_end)
+        away = torch.where(new & e.success & (e.has_yaw > 0), e.away, away)
         live &= ~new
+    ok = ~away.isnan()
+    print("all reached %.3f touched %.3f | command change per step %.3f turning %.3f speed %.2f | heading error median %.1f deg, within 10 deg %.2f" % ((out == 1).float().mean(), touched.mean(), jump / steps, spin / steps, pace / steps, away[ok].median() * 57.3, (away[ok] < 0.1745).float().mean()))
+    print("open floor: turning %.3f sideways %.3f, share of time turning faster than 0.45 rad/s %.2f" % (flat[1] / flat[0], flat[3] / flat[0], flat[4] / flat[0]))
     names = ["none", "reached", "hard hit", "stuck", "fell", "time"]
     for k in range(len(KINDS)):
         m = kind == k

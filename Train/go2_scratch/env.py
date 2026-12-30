@@ -299,13 +299,14 @@ class Go2World:
         gain, self.left = (self.left - left).clamp(-1, 1), left
         # Go2: smooth commands. Differences are taken after tanh, where they reach the legs.
         now, old = self.raw.tanh(), self.last.tanh()
-        rate = (now - old).abs() @ torch.tensor([1.0, 1.0, 1.0], device=self.device)
-        excess = (self.raw.abs() - 1.5).clamp_min(0).sum(1)
+        rate = (now - old).abs().sum(1)
+        excess = (self.raw.abs() - torch.tensor([1.2, 0.8, 0.8], device=self.device)).clamp_min(0).square().sum(1)
+        blind = (-self.vel[:, 0] - 0.3).clamp_min(0)  # Go2: no camera at the back, slow reversing stays free
         hurt = (self.impact > 0) * (0.5 + 2.0 * self.impact)  # Go2: touching costs, but may be recovered from
         crash = (self.impact > 0.75) | (self.touching > 1.5)
         parts = dict(
             goal=on * (soft + tight + align), route=2.0 * gain / dt * (self.at_goal == 0), idle=-0.5 * idle, touch=-8.0 * hurt, crash=-100.0 * crash, fell=-30.0 * (self.fell & ~crash),
-            side=-0.25 * now[:, 1].abs(), turn=-0.15 * now[:, 2].abs(), rate=-0.25 * rate, excess=-0.1 * excess,
+            blind=-3.0 * blind, side=-0.25 * now[:, 1].abs(), turn=-0.3 * now[:, 2].abs(), rate=-0.15 * rate, excess=-0.4 * excess,
         )
         for k, v in parts.items():
             self.log["Reward/" + k] = v.mean() * dt

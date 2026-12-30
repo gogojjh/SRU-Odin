@@ -26,7 +26,7 @@ def policy(path: str, _session):
     def act(obs, h, c, *_):
         if not h.any():
             net.memory_a.hidden_states = None
-        full = torch.cat([obs[:, :16], torch.zeros_like(obs[:, :3]), obs[:, 16:]], 1)
+        full = obs if obs.shape[1] == STATE + 2560 else torch.cat([obs[:, :16], torch.zeros_like(obs[:, :3]), obs[:, 16:]], 1)
         return net.act_inference(full), torch.ones_like(h), c
 
     return act

@@ -31,7 +31,7 @@ def main(path: str, encoder: str) -> None:
     obs, live = e._observe()["policy"], torch.ones(n, dtype=torch.bool, device=d)
     won, log, reward = torch.zeros(n, device=d), [], torch.zeros(n, device=d)
     for t in range(300):
-        raw, h, _ = act(torch.cat([obs[:, :16], obs[:, 19:]], 1), h, h)
+        raw, h, _ = act(obs, h, h)
         log.append(torch.cat([e.pos, e.yaw[:, None], e.ground[:, None], e.left[:, None], raw.tanh(), e.impact[:, None] if t else e.yaw[:, None] * 0], 1).cpu())
         obs, r, done, _ = e.step(raw)
         reward += r * live

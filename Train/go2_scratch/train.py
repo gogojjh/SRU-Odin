@@ -1,4 +1,4 @@
-"""Train SRU from scratch in the fast Go2 world with the paper's MDPO or with PPO.
+"""Train SRU from scratch in the fast Go2 world with PPO (default) or the paper's MDPO.
 
 usage: train.py NAME [key=value ...]   keys and defaults are in CONFIG
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import torch
 
-CONFIG = dict(algorithm="MDPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.999, entropy=0.00375, lr=1e-3, kl=0.01, save=250)
+CONFIG = dict(algorithm="PPO", envs=2048, iterations=15000, seed=1, pool=8192, refresh=250, depth_weights="", start="", gamma=0.995, entropy=0.001, lr=1e-3, kl=0.01, save=250)
 POLICY = dict(class_name="ActorCriticSRU", init_noise_std=1.0, actor_hidden_dims=[512, 256, 128], critic_hidden_dims=[512, 256, 128], activation="elu", rnn_hidden_size=512, rnn_type="lstm_sru", rnn_num_layers=1, dropout=0.2, num_cameras=1, image_input_dims=(64, 5, 8), height_input_dims=(64, 7, 7))
 
 
