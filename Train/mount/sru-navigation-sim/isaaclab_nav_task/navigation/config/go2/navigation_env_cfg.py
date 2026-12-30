@@ -47,17 +47,17 @@ class Go2NavigationEnvCfg(NavigationEnvCfg):
 
         # ---- Robot ----
         self.scene.robot = GO2_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+        # Training is headless and depth is ray cast, so no material or sky is needed.
+        self.scene.terrain.visual_material = None
+        self.scene.sky_light = None
+        self.commands.robot_goal.debug_vis = False
 
         # Go2's body link is named "base" in the IsaacLab USD (not "base_link"
         # like B2W).
         self.scene.raycast_camera.prim_path = "{ENV_REGEX_NS}/Robot/base"
-        # Real-robot Odin1 mount on Go2: 25.8 cm forward, 15.4 cm above body
-        # center, camera looking straight ahead (no pitch).
-        # NOTE: The extrinsic Tcl from the Odin1 calibration is camera-from-lidar,
-        # not camera-from-base. Until we have T_base_lidar (lidar pose in Go2 base
-        # frame), keep this measured mount offset rather than chaining Tcl.
-        self.scene.raycast_camera.offset.pos = (0.258, 0.0, 0.154)
-        self.scene.raycast_camera.offset.rot = (1.0, 0.0, 0.0, 0.0)
+        # Odin1 camera in the trunk frame, from nav_sim.go2_frames.T_TRUNK_CAMERA (calibrated 2026-09-30).
+        self.scene.raycast_camera.offset.pos = (0.1582, 0.0905, 0.323)
+        self.scene.raycast_camera.offset.rot = (0.99999, 0.0, 0.00109, -0.0051)
         self.scene.height_scanner_critic.prim_path = "{ENV_REGEX_NS}/Robot/base"
 
         # ---- Camera intrinsics: Odin1 (LiDAR-aligned depth) ----
