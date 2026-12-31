@@ -53,6 +53,10 @@ def main(out: str, cases: str, encoder: str, *jobs: str) -> None:
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
             self.rays = sensor.rays("cuda")
+            if os.environ.get("SRU_SIM_CAMERA"):  # the Go2 simulation crops 48 rows at the top and the bottom
+                whole, sensor.HEIGHT, sensor.CY = (sensor.HEIGHT, sensor.CY), 1200, sensor.CY - 48
+                self.rays = sensor.rays("cuda")
+                sensor.HEIGHT, sensor.CY = whole
 
         def depth(self, xyz, R, i):
             origin = (xyz + (R * self.offset).sum(-1))[:, None, :]
