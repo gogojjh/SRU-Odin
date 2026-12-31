@@ -36,7 +36,7 @@ def main(out: str, cases: str, encoder: str, *jobs: str) -> None:
     from physics_fix import patch
 
     patch()  # must run before the rig is imported
-    slow, cap = (float(os.environ.get(k, 1.5)) for k in ("SRU_SCALE_VX", "SRU_CAP_VX"))  # first runs on the robot
+    slow, cap = (float(os.environ.get(k, d)) for k, d in (("SRU_SCALE_VX", 1.5), ("SRU_CAP_VX", 9.0)))  # other speed limits
     import torch
     import disturb
     import encoders
@@ -72,11 +72,11 @@ def main(out: str, cases: str, encoder: str, *jobs: str) -> None:
         def apply(self, raw, t):
             if t >= len(self.on):
                 return raw, torch.zeros(len(raw), dtype=torch.bool, device=raw.device)
-            led = (self.cmd[t] / torch.tensor(LIMIT, device=raw.device)).clamp(-0.95, 0.95).atanh()
+            led = (self.cmd[t] / torch.tensor([slow, *LIMIT[1:]], device=raw.device)).clamp(-0.95, 0.95).atanh()
             return torch.where(self.on[t][:, None], led, raw), self.on[t]
 
     disturb.Drift = PlainDrift
-    locomotion_teacher.VX = LIMIT[0] / 1.1  # the imposed first contact divides by this gain
+    locomotion_teacher.VX = slow / 1.1  # the imposed first contact divides by this gain
     encode = encoders.frozen(encoder if os.path.isfile(encoder) else encoders.DEPTH_WEIGHTS, "cuda", (40, 64))
     hill_scene.HillScene, frozen.Encoder, ood_eval.policy = OdinPooled, lambda: encode, policy
     ood_eval.main([out, cases, *jobs])
