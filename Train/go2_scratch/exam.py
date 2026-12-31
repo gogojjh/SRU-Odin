@@ -36,6 +36,7 @@ def main(out: str, cases: str, encoder: str, *jobs: str) -> None:
     from physics_fix import patch
 
     patch()  # must run before the rig is imported
+    slow, cap = (float(os.environ.get(k, 1.5)) for k in ("SRU_SCALE_VX", "SRU_CAP_VX"))  # first runs on the robot
     import torch
     import disturb
     import encoders
@@ -58,7 +59,8 @@ def main(out: str, cases: str, encoder: str, *jobs: str) -> None:
             return sensor.pool(self.raycast(origin, self.rays @ R.transpose(1, 2)))[:, None]
 
         def control(self, raw):
-            return raw.tanh() * torch.tensor(LIMIT, device=raw.device)
+            cmd = raw.tanh() * torch.tensor([slow, *LIMIT[1:]], device=raw.device)
+            return torch.cat([cmd[:, :1].clamp(max=cap), cmd[:, 1:]], 1)
 
     class PlainDrift(disturb.Drift):
         """Scripted opening in m/s and rad/s, for a policy without the 1.10 and 0.85 command gains."""
