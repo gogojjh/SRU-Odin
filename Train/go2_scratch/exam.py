@@ -37,9 +37,11 @@ def main(out: str, cases: str, encoder: str, *jobs: str) -> None:
 
     patch()  # must run before the rig is imported
     import torch
+    import disturb
     import encoders
     import frozen
     import hill_scene
+    import locomotion_teacher
     import ood_eval
     import sensor
     from env import LIMIT
@@ -58,6 +60,17 @@ def main(out: str, cases: str, encoder: str, *jobs: str) -> None:
         def control(self, raw):
             return raw.tanh() * torch.tensor(LIMIT, device=raw.device)
 
+    class PlainDrift(disturb.Drift):
+        """Scripted opening in m/s and rad/s, for a policy without the 1.10 and 0.85 command gains."""
+
+        def apply(self, raw, t):
+            if t >= len(self.on):
+                return raw, torch.zeros(len(raw), dtype=torch.bool, device=raw.device)
+            led = (self.cmd[t] / torch.tensor(LIMIT, device=raw.device)).clamp(-0.95, 0.95).atanh()
+            return torch.where(self.on[t][:, None], led, raw), self.on[t]
+
+    disturb.Drift = PlainDrift
+    locomotion_teacher.VX = LIMIT[0] / 1.1  # the imposed first contact divides by this gain
     encode = encoders.frozen(encoder if os.path.isfile(encoder) else encoders.DEPTH_WEIGHTS, "cuda", (40, 64))
     hill_scene.HillScene, frozen.Encoder, ood_eval.policy = OdinPooled, lambda: encode, policy
     ood_eval.main([out, cases, *jobs])
