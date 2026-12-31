@@ -32,7 +32,7 @@ class PolicySelectionTests(unittest.TestCase):
     def test_default_and_rollbacks(self):
         for settings, filename in [
             ({}, "nav_policy_landing_v4.onnx"),
-            ({"go2_policy": "odin_v1"}, "nav_policy_odin_v1.onnx"),
+            ({"go2_policy": "go2_scratch_v1"}, "nav_policy_go2_scratch_v1.onnx"),
             ({"go2_policy": "landing_v3"}, "nav_policy_landing_v3.onnx"),
             ({"go2_policy": "landing_v4"}, "nav_policy_landing_v4.onnx"),
             ({"go2_policy": "landing_v2"}, "nav_policy_landing_v2.onnx"),
@@ -50,8 +50,8 @@ class PolicySelectionTests(unittest.TestCase):
                 self.assertEqual(
                     kwargs["original_policy"], filename == "nav_policy.onnx"
                 )
-                scratch = filename == "nav_policy_odin_v1.onnx"
-                encoder = "vae_encoder_odin_v1.onnx" if scratch else "vae_encoder.onnx"
+                scratch = filename == "nav_policy_go2_scratch_v1.onnx"
+                encoder = "vae_encoder_go2_scratch_v1.onnx" if scratch else "vae_encoder.onnx"
                 self.assertEqual(Path(kwargs["preprocess_model_path"]).name, encoder)
                 fast = scratch or filename in ("nav_policy_landing_v3.onnx", "nav_policy_landing_v4.onnx")
                 self.assertEqual(kwargs["policy_scale"], [1.5 if fast else 0.8, 0.27, 0.9])

@@ -41,7 +41,7 @@ def main():
         raise ValueError('Clear ~policy_model_path before selecting the original policy')
     variant = rospy.get_param('~go2_policy', 'landing_v4')
     policies = {
-        'odin_v1': 'nav_policy_odin_v1.onnx',
+        'go2_scratch_v1': 'nav_policy_go2_scratch_v1.onnx',
         'landing_v4': 'nav_policy_landing_v4.onnx',
         'landing_v3': 'nav_policy_landing_v3.onnx',
         'landing_v2': 'nav_policy_landing_v2.onnx',
@@ -55,11 +55,11 @@ def main():
     elif variant in policies:
         policy_name = policies[variant]
     else:
-        raise ValueError('~go2_policy must be odin_v1, landing_v4, landing_v3, landing_v2, landing, recovery or r65')
+        raise ValueError('~go2_policy must be go2_scratch_v1, landing_v4, landing_v3, landing_v2, landing, recovery or r65')
     try:
-        own = variant == 'odin_v1' and not original_policy and not pol_param
+        own = variant == 'go2_scratch_v1' and not original_policy and not pol_param
         vae_model_path = _resolve_model_path(
-            vae_param, 'vae_encoder_odin_v1.onnx' if own else 'vae_encoder.onnx')
+            vae_param, 'vae_encoder_go2_scratch_v1.onnx' if own else 'vae_encoder.onnx')
         policy_model_path = _resolve_model_path(pol_param, policy_name)
     except FileNotFoundError as exc:
         rospy.logerr(str(exc))

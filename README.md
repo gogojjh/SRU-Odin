@@ -40,7 +40,7 @@ seven share `vae_encoder.onnx`, the same inputs and outputs, and a 5 Hz control 
 | **Landing v2** | `nav_policy_landing_v2.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v2` | Same network, continued from Recovery on 19 sets of random scenes. The memory is fine-tuned too |
 | **Landing v3** | `nav_policy_landing_v3.onnx` (7.7 MB) | `SRU_GO2_POLICY=landing_v3` | Same network, continued from Landing v2 at 1.5 m/s with long runs, walking down stairs and moving obstacles |
 | **Landing v4** (default) | `nav_policy_landing_v4.onnx` (7.7 MB) | nothing to set | Equal-weight average of Landing v3 and one more round on narrow stairs in small rooms. 1.5 m/s |
-| **Odin v1** | `nav_policy_odin_v1.onnx` (7.1 MB) with `vae_encoder_odin_v1.onnx` (21 MB) | `SRU_GO2_POLICY=odin_v1` | Trained from scratch on Odin1 depth images and the measured Go2 response. Own depth encoder, no command gains, no ceiling replacement. 1.5 m/s. Code in `Train/go2_scratch/` |
+| **Go2 Scratch v1** | `nav_policy_go2_scratch_v1.onnx` (7.1 MB) with `vae_encoder_go2_scratch_v1.onnx` (21 MB) | `SRU_GO2_POLICY=go2_scratch_v1` | Trained from scratch on Odin1 depth images and the measured Go2 response. Own depth encoder, no command gains, no ceiling replacement. 1.5 m/s. Code in `Train/go2_scratch/` |
 
 | Policy | Good at | Weak at |
 |---|---|---|
@@ -51,7 +51,7 @@ seven share `vae_encoder.onnx`, the same inputs and outputs, and a 5 Hz control 
 | **Landing v2** | Best choice at 0.8 m/s. Climbs narrow stairs and ramps (32/32) | Reverses back and forth in narrow corridors with a turn. Stands still when 20–40% of the depth image is missing in blocks |
 | **Landing v3** | Fastest and fewest contacts. Brakes before obstacles and the goal | Often walks around stairs and ramps 1.0–1.35 m wide with open sides and stops beside them (20/32 passed). People who cross in front at full speed. Large holes in the depth image |
 | **Landing v4** | Landing v3 plus narrow stairs and ramps: 30/32 straight on, 25/32 when it starts beside the platform, no contact or fall | Corridor junctions (12/16, Landing v3 16/16) and zigzag corridors (8/16, Landing v3 10/16). About 20% slower than Landing v3 on an indoor patrol. Crossing people and depth holes as Landing v3 |
-| **Odin v1** | Best on held-out scenes: narrow stairs 64/64 (v4 55), other scenes 819/880 (v4 795). Large holes in the depth image 15/16 (v4 0/16). Never idles on open floor in replayed robot recordings (v4 16% of frames) | Keeps moving on a landing with no way through (stops in 13/26, v4 24/26). Stays still after 6 of 40 contacts. Not yet walked on the robot |
+| **Go2 Scratch v1** | Best on held-out scenes: narrow stairs 64/64 (v4 55), other scenes 819/880 (v4 795). Large holes in the depth image 15/16 (v4 0/16). Never idles on open floor in replayed robot recordings (v4 16% of frames) | Keeps moving on a landing with no way through (stops in 13/26, v4 24/26). Stays still after 6 of 40 contacts. Not yet walked on the robot |
 
 **Which one to use.** Landing v4 is the default. Switch to Landing v3 for routes with
 many corridor junctions or zigzag corridors and no narrow stairs or ramps.

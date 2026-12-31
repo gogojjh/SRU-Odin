@@ -27,7 +27,7 @@ GOAL_JUMP_RESET_DISTANCE = 1.0         # meters
 # Original B2W training scale was [1.5, 1.0, 1.0].
 # ---------------------------------------------------------------------------
 POLICY_SCALE = [0.80, 0.27, 0.90]      # [linear_x, linear_y, angular_z]
-POLICY_MAX_VX = {'landing_v3': 1.5, 'landing_v4': 1.5, 'odin_v1': 1.5}  # forward limit of policies trained at higher speed, m/s
+POLICY_MAX_VX = {'landing_v3': 1.5, 'landing_v4': 1.5, 'go2_scratch_v1': 1.5}  # forward limit of policies trained at higher speed, m/s
 FLAT_CEILING_POLICIES = ['landing_v3', 'landing_v4']  # see ceiling.py
 LATERAL_VELOCITY_SCALE = 1.0           # extra damping on linear_y
 

@@ -19,7 +19,7 @@ STATE_DIM = 16              # linear_vel(3)+angular_vel(3)+gravity(3)+last_actio
 DEPTH_EMBEDDING_DIM = 2560  # 64 * 5 * 8 (flattened VAE output)
 POLICY_INPUT_DIM = STATE_DIM + DEPTH_EMBEDDING_DIM  # 2576
 LSTM_HIDDEN_DIM = 512
-HEADING_DIM = 3             # goal heading sin, cos, given; only policies trained from scratch (odin_v1)
+HEADING_DIM = 3             # goal heading sin, cos, given; only policies trained from scratch (go2_scratch_v1)
 
 
 class LearningModel:
