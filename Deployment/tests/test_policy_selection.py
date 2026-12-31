@@ -32,6 +32,7 @@ class PolicySelectionTests(unittest.TestCase):
     def test_default_and_rollbacks(self):
         for settings, filename in [
             ({}, "nav_policy_landing_v4.onnx"),
+            ({"go2_policy": "odin_v1"}, "nav_policy_odin_v1.onnx"),
             ({"go2_policy": "landing_v3"}, "nav_policy_landing_v3.onnx"),
             ({"go2_policy": "landing_v4"}, "nav_policy_landing_v4.onnx"),
             ({"go2_policy": "landing_v2"}, "nav_policy_landing_v2.onnx"),
@@ -49,9 +50,12 @@ class PolicySelectionTests(unittest.TestCase):
                 self.assertEqual(
                     kwargs["original_policy"], filename == "nav_policy.onnx"
                 )
-                fast = filename in ("nav_policy_landing_v3.onnx", "nav_policy_landing_v4.onnx")
+                scratch = filename == "nav_policy_odin_v1.onnx"
+                encoder = "vae_encoder_odin_v1.onnx" if scratch else "vae_encoder.onnx"
+                self.assertEqual(Path(kwargs["preprocess_model_path"]).name, encoder)
+                fast = scratch or filename in ("nav_policy_landing_v3.onnx", "nav_policy_landing_v4.onnx")
                 self.assertEqual(kwargs["policy_scale"], [1.5 if fast else 0.8, 0.27, 0.9])
-                self.assertEqual(kwargs["flat_ceiling"], fast)
+                self.assertEqual(kwargs["flat_ceiling"], fast and not scratch)
 
     def test_flat_ceiling_keeps_everything_below_it(self):
         with patch.object(sys, "path", [str(PKG / "src"), *sys.path]):
@@ -71,6 +75,17 @@ class PolicySelectionTests(unittest.TestCase):
         nose_up = [-np.sin(0.3), 0.0, -np.cos(0.3)]
         self.assertGreater((flatten_ceiling(np.zeros((480, 640), np.float32), nose_up) > 0).sum(),
                            (holes > 0).sum())
+
+    def test_pool_keeps_thin_obstacles_and_fills_holes(self):
+        with patch.object(sys, "path", [str(PKG / "src"), *sys.path]):
+            from sru_nav_go2.depth_pool import pool
+        far = np.full((1296, 1600), 5.0, np.float32)
+        far[:, ::3] = 0.0  # missing columns do not reach the network
+        np.testing.assert_allclose(pool(far), 5.0)
+        far[:, 805:815] = 1.0  # a 5 cm post at 4 m covers two fifths of one cell
+        self.assertAlmostEqual(float(pool(far)[20, 32]), 1.0)
+        self.assertTrue((pool(np.full((480, 640), 12.0, np.float32)) == 0).all())
+        self.assertEqual(pool(np.full((480, 640), np.nan, np.float32)).shape, (40, 64))
 
     def test_unknown_variant_and_conflicting_custom_model_are_rejected(self):
         with self.assertRaises(ValueError):

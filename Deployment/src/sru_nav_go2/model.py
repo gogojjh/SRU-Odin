@@ -10,6 +10,7 @@ import numpy as np
 import onnxruntime as ort
 
 from sru_nav_go2 import constants
+from sru_nav_go2.depth_pool import pool
 from sru_nav_go2.utils import subtract_frame_transforms, transform_points
 
 
@@ -18,6 +19,7 @@ STATE_DIM = 16              # linear_vel(3)+angular_vel(3)+gravity(3)+last_actio
 DEPTH_EMBEDDING_DIM = 2560  # 64 * 5 * 8 (flattened VAE output)
 POLICY_INPUT_DIM = STATE_DIM + DEPTH_EMBEDDING_DIM  # 2576
 LSTM_HIDDEN_DIM = 512
+HEADING_DIM = 3             # goal heading sin, cos, given; only policies trained from scratch (odin_v1)
 
 
 class LearningModel:
@@ -64,6 +66,9 @@ class LearningModel:
 
         self.policy_input_names = {inp.name: inp for inp in self.policy_session.get_inputs()}
         self.policy_output_names = [out.name for out in self.policy_session.get_outputs()]
+        # Policies trained from scratch on Odin1 images and the measured Go2 response: they expect pooled
+        # images, a goal heading (not used here, point_nav turns after arrival) and no command gains.
+        self._from_scratch = self.policy_session.get_inputs()[0].shape[-1] == POLICY_INPUT_DIM + HEADING_DIM
 
         # ORT falls back to CPU silently if the requested EP can't load (e.g.
         # a CPU-only onnxruntime wheel with no CUDA/TensorRT support compiled
@@ -104,7 +109,7 @@ class LearningModel:
 
     def depth_preprocess(self, img):
         """Encode a depth image (H, W) into a 2560-dim latent."""
-        img_resized = self._resize_bilinear(img, (40, 64))
+        img_resized = pool(img) if self._from_scratch else self._resize_bilinear(img, (40, 64))
         img_tensor = img_resized.astype(np.float32)[np.newaxis, np.newaxis, :, :]
         vae_output = self.preprocess_session.run(
             [self.preprocess_output_name],
@@ -160,6 +165,8 @@ class LearningModel:
             dtype=np.float32,
         )
 
+        if self._from_scratch:
+            state_input = np.concatenate([state_input, np.zeros(HEADING_DIM, np.float32)])
         obs = np.concatenate([state_input, depth_embedding])[np.newaxis].astype(np.float32)
 
         outputs = self.policy_session.run(
@@ -178,7 +185,7 @@ class LearningModel:
 
         cmd_vel = np.tanh(raw_action) * self._policy_scale
         cmd_vel = cmd_vel.squeeze(0)
-        if not self._original_policy:
+        if not self._original_policy and not self._from_scratch:
             if cmd_vel[0] > 0:
                 cmd_vel[0] = min(cmd_vel[0] * 1.10, self._policy_scale[0])
             cmd_vel[2] *= 0.85
