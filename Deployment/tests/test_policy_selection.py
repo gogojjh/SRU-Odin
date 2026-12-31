@@ -31,7 +31,7 @@ class PolicySelectionTests(unittest.TestCase):
 
     def test_default_and_rollbacks(self):
         for settings, filename in [
-            ({}, "nav_policy_landing_v4.onnx"),
+            ({}, "nav_policy_go2_scratch_v1.onnx"),
             ({"go2_policy": "go2_scratch_v1"}, "nav_policy_go2_scratch_v1.onnx"),
             ({"go2_policy": "landing_v3"}, "nav_policy_landing_v3.onnx"),
             ({"go2_policy": "landing_v4"}, "nav_policy_landing_v4.onnx"),

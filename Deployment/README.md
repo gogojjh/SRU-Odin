@@ -42,7 +42,9 @@ sru_nav_go2_ros1/
 │   ├── nav_policy_landing.onnx      # first continuation, blocked landings and dead ends
 │   ├── nav_policy_landing_v2.onnx   # previous default, 0.8 m/s
 │   ├── nav_policy_landing_v3.onnx   # previous default, 1.5 m/s
-│   ├── nav_policy_landing_v4.onnx   # default Go2 actor, v3 plus narrow stairs, 1.5 m/s
+│   ├── vae_encoder_go2_scratch_v1.onnx  # encoder of the default actor
+│   ├── nav_policy_go2_scratch_v1.onnx   # default Go2 actor, trained from scratch, 1.5 m/s
+│   ├── nav_policy_landing_v4.onnx   # previous default, v3 plus narrow stairs, 1.5 m/s
 │   ├── nav_policy_r65.onnx          # previous R65 policy
 │   └── nav_policy.onnx              # original weights
 ├── scripts/sru_nav_node            # executable rospy entry point
