@@ -17,6 +17,9 @@ ARRIVE_GOAL_THRESHOLD = 0.75           # meters
 # in Deployment/config/sru_nav.yaml for the full rationale and current default.
 GOAL_JUMP_RESET_DISTANCE = 1.0         # meters
 
+ESTOP_STATE_TOPIC = '/estop/state'     # String, empty = released
+TELEOP_ACTIVE_TOPIC = '/teleop/active' # Bool, True while the joystick node is in control
+
 # ---------------------------------------------------------------------------
 # Policy output scaling. These are fallback defaults used only when the
 # matching ROS param (policy_scale / lateral_velocity_scale /

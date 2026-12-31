@@ -4,6 +4,8 @@ Direct port of the original ROS2 NavigationPolicyNode. Behaviour is preserved;
 only ROS API calls, time helpers, and topic defaults have been changed.
 """
 
+import time
+
 import cv2  # noqa: F401  (kept for parity; cv2 import inside model.py)
 import numpy as np
 import rospy
@@ -12,11 +14,13 @@ from geometry_msgs.msg import PoseStamped, Twist
 from nav_msgs.msg import Odometry
 from scipy.spatial.transform import Rotation as R
 from sensor_msgs.msg import Image
+from std_msgs.msg import Bool, String
 from visualization_msgs.msg import Marker
 
 from sru_nav_go2 import constants
 from sru_nav_go2.ceiling import flatten_ceiling
 from sru_nav_go2.model import LearningModel
+from sru_nav_go2.trip_tracker import TripTracker
 from sru_nav_go2.visualization import VisualizationManager
 
 
@@ -108,6 +112,9 @@ class NavigationPolicyNode(object):
         self.last_action = self._reset_last_action()
         self.prev_cmd = np.zeros(3)
         self.is_abort_goal = False
+        self.trip = TripTracker()
+        self.estop_engaged = False
+        self.teleop_active = False
 
         # ----- Subscribers (created LAST so callbacks fire only after init)
         self.odom_subscriber = rospy.Subscriber(
@@ -116,6 +123,10 @@ class NavigationPolicyNode(object):
             depth_topic, Image, self.depth_callback, queue_size=2)
         self.target_position_subscriber = rospy.Subscriber(
             goal_topic, PoseStamped, self.target_position_callback, queue_size=1)
+        self.estop_subscriber = rospy.Subscriber(
+            constants.ESTOP_STATE_TOPIC, String, self.estop_callback, queue_size=10)
+        self.teleop_subscriber = rospy.Subscriber(
+            constants.TELEOP_ACTIVE_TOPIC, Bool, self.teleop_callback, queue_size=10)
 
         # ----- Timers ----------------------------------------------------
         rospy.Timer(rospy.Duration(constants.TARGET_VECTOR_PUBLISH_INTERVAL),
@@ -215,7 +226,12 @@ class NavigationPolicyNode(object):
         self.generate_cmd_vel()
 
     def generate_cmd_vel(self):
+        if self.target_pos_w is not None and self.trip.is_cancelled(time.monotonic()):
+            rospy.loginfo('Goal is no longer sent; stopping.')
+            self.is_abort_goal = True
         is_arrived = self._check_goal_reached(self.target_pos_w, self.robot_pos_w)
+        if is_arrived and self.target_pos_w is not None:
+            self.trip.on_arrived()
         if is_arrived or self.is_abort_goal:
             twist = Twist()
             twist.linear.x = 0.0
@@ -229,11 +245,16 @@ class NavigationPolicyNode(object):
             rospy.loginfo('Target position reset.')
 
         else:
+            # Take the flag first: a request arriving during inference applies to the next step.
+            reset_memory, self.is_reset_hidden_state = self.is_reset_hidden_state, False
+            if reset_memory:
+                rospy.loginfo('Policy memory cleared.')
+                self.last_action = self._reset_last_action()
             cmd, action, _target_vec_b = self.model.predict(
                 self.linear_vel, self.angular_vel, self.gravity_vector,
                 self.last_action, self.target_pos_w, self.robot_pos_w,
                 self.robot_orientation_w, self.depth_image,
-                self.is_reset_hidden_state,
+                reset_memory,
             )
 
             rospy.loginfo_throttle(
@@ -252,11 +273,6 @@ class NavigationPolicyNode(object):
                     'Inference latency {:.1f}ms is eating most of the '
                     '{:.0f}ms control period.'.format(
                         self.model.last_total_ms, 1000.0 / self.control_frequency))
-
-            if self.is_reset_hidden_state:
-                rospy.logwarn('\033[93mResetting hidden state.\033[0m')
-                self.is_reset_hidden_state = False
-                self.last_action = self._reset_last_action()
 
             self.last_action = action.tolist()
 
@@ -368,6 +384,9 @@ class NavigationPolicyNode(object):
 
         new_target = [msg.pose.position.x, msg.pose.position.y, goal_z]
 
+        if self.trip.on_goal((new_target[0], new_target[1]), time.monotonic()):
+            self.is_reset_hidden_state = True
+
         # Disabled by default on the real robot (reset_hidden_on_goal_jump=False
         # in sru_nav.yaml); kept behind a flag for the old step-goal setup.
         # Full rationale: see reset_hidden_on_goal_jump in
@@ -385,6 +404,19 @@ class NavigationPolicyNode(object):
         self.last_target_pos = list(self.target_pos_w)
 
         rospy.loginfo('Received target position: {}'.format(self.target_pos_w))
+
+    # While stopped or driven by hand the policy keeps running, so its memory no longer
+    # matches the robot: start afresh when control returns.
+    def estop_callback(self, msg):
+        engaged = bool(msg.data.strip())
+        if self.estop_engaged and not engaged:
+            self.is_reset_hidden_state = True
+        self.estop_engaged = engaged
+
+    def teleop_callback(self, msg):
+        if self.teleop_active and not msg.data:
+            self.is_reset_hidden_state = True
+        self.teleop_active = msg.data
 
     # =====================================================================
     # Misc reset helpers
