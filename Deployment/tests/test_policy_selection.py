@@ -54,7 +54,7 @@ class PolicySelectionTests(unittest.TestCase):
                 encoder = "vae_encoder_go2_scratch_v1.onnx" if scratch else "vae_encoder.onnx"
                 self.assertEqual(Path(kwargs["preprocess_model_path"]).name, encoder)
                 fast = scratch or filename in ("nav_policy_landing_v3.onnx", "nav_policy_landing_v4.onnx")
-                self.assertEqual(kwargs["policy_scale"], [1.5 if fast else 0.8, 0.27, 0.9])
+                self.assertEqual(kwargs["policy_scale"], [2.1 if scratch else 1.5 if fast else 0.8, 0.27, 0.9])
                 self.assertEqual(kwargs["flat_ceiling"], fast and not scratch)
 
     def test_flat_ceiling_keeps_everything_below_it(self):
